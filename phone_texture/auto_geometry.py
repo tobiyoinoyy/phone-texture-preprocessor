@@ -653,6 +653,152 @@ def _bottom_upper_body_rail(rgba, raw, top, bottom, extent):
                       original_rail=top.tolist(),window_residuals_px=residuals)
 
 
+def _trim_frame_stand_lip(a, original, raw, top, bottom, x_extent):
+    """Trim a thin 2-5px central stand-contact lip protruding below exposed flanks.
+
+    Only acts when the uncropped matte has a physical stand attached below
+    `bottom + 8` in the central span (12%..88%), both stand-free outer flanks
+    agree on a straight alpha boundary above the current cut by >= 1.5px, and
+    raw RGB witnesses a distinct low-saturation/brightness stand lip. Never
+    modifies RGB, never touches non-stand columns, and stays strictly below
+    `bottom - 3.8px` so interior body witnesses remain completely untouched.
+    """
+    if raw is None or x_extent is None:
+        return None
+    h, w = a.shape[:2]
+    x0, x1 = int(x_extent[0]), int(x_extent[1])
+    bw = x1 - x0
+    if bw < 300:
+        return None
+    xx = np.arange(w, dtype=float) + .5
+    yy = np.arange(h, dtype=float)[:, None]
+    bot_y = np.polyval(bottom, xx)
+    top_y = np.polyval(top, xx)
+    thickness = float(np.median(bot_y[x0:x1] - top_y[x0:x1]))
+    if thickness < 40.0:
+        return None
+    # 1. Confirm a physical stand is attached below the lower rail in the uncropped matte.
+    remote = (yy > bot_y[None, :] + 8.0) & (original[..., 3] >= 128)
+    stand_cols = remote.any(axis=0)
+    stand_cols[:int(x0 + .12 * bw)] = False
+    stand_cols[int(x1 - .12 * bw):] = False
+    if not stand_cols.any():
+        return None
+    # Bridge small internal stand cutouts (e.g. slotted base) into the stand contact span.
+    stand_cols = ndimage.binary_closing(stand_cols, structure=np.ones(max(9, int(.04 * bw))))
+    lbl, n = ndimage.label(stand_cols)
+    if not n:
+        return None
+    sizes = np.bincount(lbl); sizes[0] = 0
+    main_stand = lbl == int(sizes.argmax())
+    s_idx = np.flatnonzero(main_stand)
+    span_frac = len(s_idx) / float(bw)
+    if not (.18 <= span_frac <= .76):
+        return None
+    # 2. Measure exposed stand-free left/right flanks directly from the masked alpha.
+    dilated_stand = ndimage.binary_dilation(main_stand, iterations=12)
+    l_cols = np.arange(int(x0 + .06 * bw), int(x0 + .22 * bw))
+    r_cols = np.arange(int(x1 - .22 * bw), int(x1 - .06 * bw))
+    l_cols = l_cols[~dilated_stand[l_cols]]
+    r_cols = r_cols[~dilated_stand[r_cols]]
+    if len(l_cols) < 12 or len(r_cols) < 12:
+        return None
+    m220 = a[..., 3] >= 220
+    m128 = a[..., 3] >= 128
+    l_cols = l_cols[m220[:, l_cols].any(axis=0)]
+    r_cols = r_cols[m220[:, r_cols].any(axis=0)]
+    if len(l_cols) < 12 or len(r_cols) < 12:
+        return None
+    y220_l = h - 1 - np.argmax(m220[::-1, l_cols], axis=0) - bot_y[l_cols]
+    y220_r = h - 1 - np.argmax(m220[::-1, r_cols], axis=0) - bot_y[r_cols]
+    y128_l = h - 1 - np.argmax(m128[::-1, l_cols], axis=0) - bot_y[l_cols]
+    y128_r = h - 1 - np.argmax(m128[::-1, r_cols], axis=0) - bot_y[r_cols]
+    if (np.percentile(np.abs(y220_l - np.median(y220_l)), 95) > 1.8 or
+            np.percentile(np.abs(y220_r - np.median(y220_r)), 95) > 1.8):
+        return None
+    fl_220, fr_220 = float(np.median(y220_l)), float(np.median(y220_r))
+    fl_128, fr_128 = float(np.median(y128_l)), float(np.median(y128_r))
+    if abs(fl_220 - fr_220) > 2.2 or abs(fl_128 - fr_128) > 2.2:
+        return None
+    # 3. Check protrusion of stand columns past the flanking rail.
+    s_valid = s_idx[m220[:, s_idx].any(axis=0)]
+    if len(s_valid) < 20:
+        return None
+    xc_l, xc_r = float(np.median(l_cols)), float(np.median(r_cols))
+    flank_off220 = fl_220 + (fr_220 - fl_220) * (xx - xc_l) / max(1.0, xc_r - xc_l)
+    flank_off128 = fl_128 + (fr_128 - fl_128) * (xx - xc_l) / max(1.0, xc_r - xc_l)
+    y220_s = h - 1 - np.argmax(m220[::-1, s_valid], axis=0) - bot_y[s_valid]
+    y128_s = h - 1 - np.argmax(m128[::-1, s_valid], axis=0) - bot_y[s_valid]
+    prot220 = float(np.median(y220_s - flank_off220[s_valid]))
+    prot128 = float(np.median(y128_s - flank_off128[s_valid]))
+    if not (1.5 <= prot220 <= 6.5 and prot128 >= 0.8):
+        return None
+    # 4. Independently verify stand-vs-body color/luminance step in raw RGB.
+    rgb = raw.astype(float)
+    lip_px, body_px = [], []
+    for c in s_valid[::2]:
+        y_cut = int(np.ceil(bot_y[c] + max(-3.8, flank_off220[c])))
+        y_end = min(h, int(np.floor(bot_y[c] + y220_s[s_valid == c][0])) + 1)
+        if y_end > y_cut and y_cut >= 12:
+            lip_px.append(rgb[y_cut:y_end, c])
+            body_px.append(rgb[y_cut - 10:y_cut - 4, c])
+    if not lip_px:
+        return None
+    lip_med = np.median(np.vstack(lip_px), axis=0)
+    body_med = np.median(np.vstack(body_px), axis=0)
+    lip_sat = float(lip_med.max() - lip_med.min())
+    body_sat = float(body_med.max() - body_med.min())
+    d_gray = float(lip_med.mean() - body_med.mean())
+    color_dist = float(np.linalg.norm(lip_med - body_med))
+    is_stand_lip = ((abs(d_gray) >= 8.0 and lip_sat <= max(18.0, body_sat * .80))
+                    or (color_dist >= 20.0 and lip_sat <= 18.0))
+    if not is_stand_lip:
+        return None
+    # 5. Match the stand-contact zone's bottom alpha profile to the exposed flanks,
+    # strictly clamped below `bottom - 3.8px` (preserving verify_top_mask's -4px witness).
+    flank_cols = np.concatenate([l_cols, r_cols])
+    dy_grid = np.linspace(-3.8, 2.0, 59)
+    # Sample median flank alpha at each subpixel offset relative to flank_off220.
+    flank_base = bot_y[flank_cols] + flank_off220[flank_cols]
+    flank_curve = np.empty_like(dy_grid)
+    for idx_g, off in enumerate(dy_grid):
+        ys_sample = np.clip(flank_base + off, 0.0, h - 1.0)
+        y_lo = np.floor(ys_sample).astype(int)
+        y_hi = np.minimum(h - 1, y_lo + 1)
+        frac = ys_sample - y_lo
+        vals = a[y_lo, flank_cols, 3] * (1.0 - frac) + a[y_hi, flank_cols, 3] * frac
+        flank_curve[idx_g] = float(np.median(vals))
+    # Enforce monotonic non-increasing alpha rolloff toward the exterior and crisp 0 past +2.
+    flank_curve = np.minimum.accumulate(flank_curve)
+    flank_curve[dy_grid >= 1.5] = 0.0
+    # Smooth horizontal mask across stand columns (±4px feather into flanks).
+    stand_ext = ndimage.binary_dilation(main_stand, iterations=4)
+    horiz_w = ndimage.gaussian_filter1d(stand_ext.astype(float), 2.0)
+    horiz_w = np.clip(horiz_w, 0.0, 1.0)
+    target_base = np.maximum(bot_y - 3.8, bot_y + flank_off220)
+    dy_map = yy - target_base[None, :]
+    in_band = (dy_map >= -3.8) & (yy >= bot_y[None, :] - 3.8) & (horiz_w[None, :] > 0.01)
+    if not in_band.any():
+        return None
+    curve_alpha = np.interp(dy_map[in_band], dy_grid, flank_curve, left=255.0, right=0.0)
+    w_band = np.broadcast_to(horiz_w[None, :], a.shape[:2])[in_band]
+    cur_alpha = a[..., 3][in_band].astype(float)
+    new_alpha = cur_alpha + w_band * (np.minimum(cur_alpha, curve_alpha) - cur_alpha)
+    a[..., 3][in_band] = np.clip(np.rint(new_alpha), 0, 255).astype(np.uint8)
+    return dict(
+        method='flank_matched_central_stand_lip_trim_v1',
+        stand_columns=[int(s_idx[0]), int(s_idx[-1]) + 1],
+        stand_span_fraction=float(span_frac),
+        protrusion_alpha220_px=prot220,
+        protrusion_alpha128_px=prot128,
+        lip_body_dgray=d_gray,
+        lip_saturation=lip_sat,
+        body_saturation=body_sat,
+        max_inward_px=min(3.8, max(0.0, -float(np.median(flank_off220[s_valid])))),
+        rgb_painted=False,
+    )
+
+
 def frame_geometry(matte, face, stage_sink=None,source_image=None,separate_support_edge=True, *, model=None):
     a=np.array(matte.convert('RGBA')); original=a.copy()
     raw=np.array(source_image.convert('RGB')) if source_image else None
@@ -730,6 +876,10 @@ def frame_geometry(matte, face, stage_sink=None,source_image=None,separate_suppo
     lower=np.polyval(bottom,x)+lower_allowance
     coverage=np.clip(np.minimum(y+1,lower)-np.maximum(y,upper),0,1)
     a[...,3]=np.minimum(a[...,3],np.rint(255*coverage).astype(np.uint8))
+    if face in ('top', 'bottom') and separate_support_edge:
+        stand_lip_trim = _trim_frame_stand_lip(a, original, raw, top, bottom, proof.get('x_extent'))
+        if stand_lip_trim is not None:
+            proof['stand_lip_trim'] = stand_lip_trim
     if face == 'top':
         proof['automatic_checks']=verify_top_mask(original,a,top,bottom,proof)
     if stage_sink:

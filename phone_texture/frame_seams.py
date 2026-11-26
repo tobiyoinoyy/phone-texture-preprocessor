@@ -112,13 +112,13 @@ def run(work, sku, model, output, records, *, model_sha256=None, terminal_source
     write(records/'scene.json', {})
     job = dict(scene=str(records/'scene.json'), seam_chains=str(chains_path),
         views=views, output_dir=str(records/'matched-frames'), records_dir=str(records/'engine'),
-        width_units=.20, sigma=3, guard_pixels=18, protection_feather=0,
+        width_units=.20, sigma=4, guard_pixels=18, protection_feather=0,
         max_lab_shift=[25,15,15], minimum_joint_coverage=.98,
         maximum_p95_deltaE76=2.0, sampling_refinements=3 if terminal_sources else 2,
         maximum_correction_step_deltaE76=3.0,
         # 2026-11-09: rounded rim ends can make a steep step; smooth along the
         # seam first, else apply with a hint up to 8 (user: effect issues hint).
-        continuity_retry_sigmas=[2, 4], continuity_warning_limit_deltaE76=8.0)
+        continuity_retry_sigmas=[2, 4, 6, 8], continuity_warning_limit_deltaE76=8.0)
     write(records/'job.json', job)
     module = seam_engine()
     with contextlib.redirect_stdout(io.StringIO()):
@@ -142,8 +142,9 @@ def run(work, sku, model, output, records, *, model_sha256=None, terminal_source
     for face in ('left','right'):
         before = np.asarray(Image.open(files[face]).convert('RGBA'))
         after = np.asarray(Image.open(output/(face+'.png')).convert('RGBA'))
+        mid_shift = int(spec[face].get('middle_shift_px', 0))
         for lo, hi in spec[face]['button_ranges']:
-            if not np.array_equal(before[lo:hi], after[lo:hi]):
+            if not np.array_equal(before[lo + mid_shift:hi + mid_shift], after[lo + mid_shift:hi + mid_shift]):
                 raise ValueError('UV seam correction reached button pixels')
     report.update(model=model, model_sha256=data['model_sha256'],
         profile_sha256=digest(profile_path), profile_path=str(profile_path),
@@ -153,4 +154,176 @@ def run(work, sku, model, output, records, *, model_sha256=None, terminal_source
         scope='Actual inset UV of the bundled model; other model UVs require a new profile',
         model_geometry_changed=False, model_uv_changed=False)
     write(records/'report.json', report)
+    return report
+
+
+def _partial_face_mask(work, face, source_path, *, light=None, spec=None,
+                       terminal_sources=None, review_structure=None, review_lighting=None):
+    """Resolve and coordinate-align a verified source metal mask for one frame face."""
+    material = Path(work) / 'material-inputs' / face
+    mask_path = material / 'main_surface.png'
+    paper_path = material / 'paper.png'
+    if not mask_path.is_file() and face in ('left', 'right'):
+        if review_lighting and face in review_lighting:
+            # Side review lighting writes its main_surface inside its own folder.
+            rl_dir = Path(review_lighting[face]['result_path']).parent
+            candidate_mask = rl_dir / 'main_surface.png'
+            if candidate_mask.is_file():
+                mask_path = candidate_mask
+            candidate_paper = rl_dir / 'paper.png'
+            if candidate_paper.is_file():
+                paper_path = candidate_paper
+        if not mask_path.is_file():
+            mask_path = terminal_metal(work, face, (terminal_sources or {}).get(face))
+    if mask_path is None or not mask_path.is_file() or not paper_path.is_file():
+        return None, None
+    mask_im = Image.open(mask_path).convert('RGBA')
+    with Image.open(source_path) as src_im:
+        src_size = src_im.size
+        src_alpha = np.asarray(src_im.convert('RGBA'))[..., 3]
+    if mask_im.size != src_size:
+        return None, None
+    if face in ('left', 'right'):
+        if spec is not None and face in spec and light is not None:
+            source, target, _, _ = sr.mapping(light, face, spec[face])
+            mask_im = sr.warp_rows(mask_im, source, target)
+        elif review_structure and face in review_structure:
+            plan = review_structure[face].get('prepared_longitudinal_mapping')
+            if plan is not None:
+                from .side_candidate_structure_math import remap_array
+                mask_l = np.asarray(mask_im)[..., 0]
+                rgba_mask = np.dstack([mask_l, mask_l, mask_l, src_alpha])
+                warped, _ = remap_array(rgba_mask, plan)
+                mask_im = Image.fromarray(warped)
+    mask_array = np.asarray(mask_im)[..., 0] >= 254
+    paper_array = np.asarray(Image.open(paper_path).convert('L')) > 0
+    if paper_array.shape != mask_array.shape:
+        return None, None
+    return mask_array, paper_path
+
+
+def run_partial(work, sku, model, output, records, selected_files, eligible_faces,
+                active_sides, *, model_sha256=None, terminal_sources=None,
+                structure_complete=False, review_structure=None, review_lighting=None):
+    """Decoupled partial frame end-color + eligible UV seam-chain matching.
+
+    Runs single-face end-cap colour correction on every frame face with verified
+    geometry and source metal masks, and runs cross-face UV seam matching on the
+    subset of corner chains whose sides are both eligible and structurally valid.
+    Never modifies non-eligible faces, buttons, antennas, paper, or alpha.
+    """
+    data, profile_path = profile(model, model_sha256)
+    work, output, records = Path(work), Path(output), Path(records)
+    fresh(output); fresh(records); records.mkdir(parents=True)
+    eligible_faces = [f for f in ('left', 'right', 'top', 'bottom') if f in eligible_faces]
+    if not eligible_faces:
+        raise ValueError('No eligible frame faces for partial seam processing')
+    active_sides = set(active_sides)
+    spec = None
+    light = None
+    if structure_complete and (work / 'structure-spec.json').is_file():
+        spec = json.loads((work / 'structure-spec.json').read_text()).get(sku)
+        light = {f: work / 'lighting' / sku / (f + '.png') for f in FACES}
+    views = {}
+    resolved_faces = []
+    for face in eligible_faces:
+        mask_array, paper_path = _partial_face_mask(
+            work, face, selected_files[face], light=light, spec=spec,
+            terminal_sources=terminal_sources, review_structure=review_structure,
+            review_lighting=review_lighting)
+        if mask_array is None:
+            continue
+        mask_path = records / (face + '-metal.png')
+        Image.fromarray(mask_array.astype('uint8') * 255).save(mask_path)
+        views[face] = dict(source=str(selected_files[face]),
+                           editable_mask=str(mask_path),
+                           protected_mask=str(paper_path))
+        resolved_faces.append(face)
+    if not resolved_faces:
+        raise ValueError('No source-verified metal masks available for partial seam processing')
+    all_chains = resized_chains(data, selected_files)
+    active_chains = []
+    skipped_chains = []
+    for chain in all_chains:
+        pair = list(chain['names'])
+        missing = [f for f in pair if f not in views]
+        side_name = next((f for f in pair if f in ('left', 'right')), None)
+        if missing:
+            skipped_chains.append(dict(pair=pair, reason='ineligible_face:' + ','.join(missing)))
+        elif side_name not in active_sides:
+            skipped_chains.append(dict(pair=pair, reason='side_structure_unverified:' + str(side_name)))
+        else:
+            active_chains.append(chain)
+    matched_dir = records / 'matched-frames'
+    matched_dir.mkdir(parents=True)
+    report = dict(seams=[], continuity_resolution=None)
+    matched_chains = []
+    matched_faces = set()
+    if active_chains:
+        chain_faces = sorted({s['name'] for c in active_chains for s in c['sides']})
+        chains_path = records / 'chains.json'
+        write(chains_path, dict(chains=active_chains))
+        write(records / 'scene.json', {})
+        job = dict(scene=str(records / 'scene.json'), seam_chains=str(chains_path),
+            views={f: views[f] for f in chain_faces},
+            output_dir=str(matched_dir), records_dir=str(records / 'engine'),
+            width_units=.20, sigma=4, guard_pixels=18, protection_feather=0,
+            max_lab_shift=[25, 15, 15], minimum_joint_coverage=.98,
+            maximum_p95_deltaE76=2.0, sampling_refinements=3 if terminal_sources else 2,
+            maximum_correction_step_deltaE76=3.0,
+            continuity_retry_sigmas=[2, 4, 6, 8], continuity_warning_limit_deltaE76=8.0)
+        write(records / 'job.json', job)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                report = seam_engine().run(records / 'job.json')
+            matched_chains = list(active_chains)
+            matched_faces = set(chain_faces)
+        except ValueError as exc:
+            # Keep single-face end-cap colour recovery active even if cross-face UV matching fails.
+            for chain in active_chains:
+                skipped_chains.append(dict(pair=list(chain['names']), reason=str(exc)))
+            report = dict(seams=[], continuity_resolution=None, seam_match_fallback_error=str(exc))
+    for face in resolved_faces:
+        if face not in matched_faces:
+            shutil.copy2(selected_files[face], matched_dir / (face + '.png'))
+    from .frame_end_color import finish as finish_end_color
+    masks = {f: (np.array(Image.open(v['editable_mask'])) > 0)
+                & (np.array(Image.open(v['protected_mask']).convert('L')) == 0)
+             for f, v in views.items()}
+    end_color = finish_end_color(matched_dir, output, records / 'end-color', masks, matched_chains,
+                                 sigma=4, width_units=.20, partial=True)
+    if end_color['status'] == 'applied':
+        if matched_chains:
+            report['initial_seams'] = report.get('seams', [])
+            report['seams'] = end_color.get('seams', report.get('seams', []))
+        resolution = end_color.get('continuity_resolution') or {}
+        if resolution.get('warning_limit'):
+            report['initial_continuity_resolution'] = report.get('continuity_resolution')
+            report['continuity_resolution'] = resolution
+    report['end_color'] = end_color
+    for face in FACES:
+        if face not in views:
+            w.clone_file(selected_files[face], output / (face + '.png'))
+    for face in resolved_faces:
+        before = np.asarray(Image.open(selected_files[face]).convert('RGBA'))
+        after = np.asarray(Image.open(output / (face + '.png')).convert('RGBA'))
+        if not np.array_equal(before[..., 3], after[..., 3]) or not np.array_equal(before[~masks[face]], after[~masks[face]]):
+            raise ValueError('Partial seam correction changed geometry or nonmetal: ' + face)
+        if spec and face in spec and face in ('left', 'right'):
+            mid_shift = int(spec[face].get('middle_shift_px', 0))
+            for lo, hi in spec[face]['button_ranges']:
+                if not np.array_equal(before[lo + mid_shift:hi + mid_shift], after[lo + mid_shift:hi + mid_shift]):
+                    raise ValueError('Partial UV seam correction reached button pixels')
+    skipped_faces = [f for f in ('top', 'bottom', 'left', 'right') if f not in resolved_faces]
+    report.update(model=model, model_sha256=data['model_sha256'],
+        profile_sha256=digest(profile_path), profile_path=str(profile_path),
+        source_sha256={f: digest(p) for f, p in selected_files.items()},
+        output_sha256={f: digest(output / (f + '.png')) for f in FACES},
+        status='partial_frame_seams_applied', partial=True,
+        completed_faces=sorted(resolved_faces), skipped_faces=sorted(skipped_faces),
+        completed_chains=[list(c['names']) for c in matched_chains],
+        skipped_chains=skipped_chains,
+        scope='Partial per-face end color and verified corner UV chains; skipped faces/chains require review',
+        model_geometry_changed=False, model_uv_changed=False)
+    write(records / 'report.json', report)
     return report

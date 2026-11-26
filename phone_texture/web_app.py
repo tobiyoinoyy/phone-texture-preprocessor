@@ -207,7 +207,7 @@ def processing_state(done):
             if standard:
                 summary = light + ' · 部分步骤未完成，详见逐面提示'
             else:
-                summary = light + ' · ' + alignment + (' · 接缝未完成' if stages['seam'] != 'complete' else '')
+                summary = light + ' · ' + alignment + (' · 接缝部分完成' if stages['seam'] == 'partial' else ' · 接缝未完成' if stages['seam'] != 'complete' else '')
     else:
         summary = None
     bottom = done.get('bottom_alignment') or {}

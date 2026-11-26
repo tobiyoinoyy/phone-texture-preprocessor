@@ -133,10 +133,16 @@ def light_face(source, face, work, light, structure):
     return check
 
 
-def run(source, work=None, output=None, *, single_name='SKU_01', device='auto', cpu_threads=2, **kwargs):
+def run(source, work=None, output=None, *, single_name='SKU_01', device='auto', cpu_threads=2,
+        verify_slot_consistency=True, **kwargs):
     if work is None or output is None:
         raise ValueError('iPhone 17 profile requires explicit --work and --output')
     source, work, output = pipeline.separate_paths(source, work, output)
+    if verify_slot_consistency:
+        from .view_recognition import verify_slot_consistency as _check_slots, format_slot_mismatch_error
+        slot_check = _check_slots(w.face_files(source), standard=True)
+        if not slot_check['consistent']:
+            raise ValueError(format_slot_mismatch_error(single_name, slot_check))
     pipeline.fresh(output)
     if not 1<=cpu_threads<=8:raise ValueError('cpu_threads must be 1..8')
     if kwargs.get('skus') not in (None,[single_name]):raise ValueError('Standard iPhone 17 currently accepts one named six-face folder')

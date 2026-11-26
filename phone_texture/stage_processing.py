@@ -613,6 +613,83 @@ def process_stages(case, sku, geometry, files, manifest, model, protection_polic
             failure('seam', None, error)
             state['seam'] = 'failed'
         stage('frame_seams_and_checks', begin)
+    elif not (side_review and side_review.get('complete')):
+        # OPT-01: Decouple single-face anomalies from blocking all 4 frames.
+        # Run single-face end-cap colour on every frame with verified lighting
+        # and source metal masks, and match UV seams on structurally valid chains.
+        def _is_png(p):
+            try:
+                return p.is_file() and p.read_bytes()[:8] == b'\x89PNG\r\n\x1a\n'
+            except OSError:
+                return False
+        partial_sources = {f: per_face[f]['source_sha256'] for f in pipeline.FRAMES if f not in checks}
+        eligible_faces = []
+        for face in pipeline.FRAMES:
+            has_light = (face in checks or face in review_lighting or
+                         (face in ('left', 'right') and frame_seams.terminal_metal(
+                             case/'work', face, per_face[face].get('source_sha256')) is not None))
+            if not has_light:
+                continue
+            mat_dir = case/'work/material-inputs'/face
+            has_mask = _is_png(mat_dir/'main_surface.png') and _is_png(mat_dir/'paper.png')
+            if not has_mask and face in ('left', 'right'):
+                if face in review_lighting:
+                    rl_dir = Path(review_lighting[face]['result_path']).parent
+                    has_mask = _is_png(rl_dir/'main_surface.png') and (
+                        _is_png(rl_dir/'paper.png') or _is_png(mat_dir/'paper.png'))
+                if not has_mask:
+                    has_mask = (frame_seams.terminal_metal(
+                        case/'work', face, per_face[face].get('source_sha256')) is not None
+                        and _is_png(mat_dir/'paper.png'))
+            if has_mask:
+                eligible_faces.append(face)
+        if eligible_faces:
+            active_sides = [s for s in ('left', 'right') if s in eligible_faces and (
+                state['structure'] == 'complete' or s in review_structure or s in proposal)]
+            begin = time.perf_counter()
+            progress('checking', completed=13)
+            try:
+                if any(w.sha(p) != selected_hashes[f] for f, p in selected.items()):
+                    raise RuntimeError('Verified stage changed before partial seam processing')
+                seam_report = frame_seams.run_partial(
+                    case/'work', sku, model,
+                    case/'work/seam-candidates'/sku, case/'work/seam-records',
+                    selected, eligible_faces, active_sides,
+                    terminal_sources=partial_sources or None,
+                    structure_complete=state['structure'] == 'complete',
+                    review_structure=review_structure,
+                    review_lighting=review_lighting)
+                verify_sources()
+                completed_faces = set(seam_report.get('completed_faces', []))
+                for face in completed_faces:
+                    selected[face] = case/'work/seam-candidates'/sku/(face+'.png')
+                    selected_hashes[face] = seam_report['output_sha256'][face]
+                    per_face[face]['seam'] = 'partial'
+                    per_face[face]['seam_sha256'] = selected_hashes[face]
+                    if per_face[face].get('selected_stage') != 'structure_review':
+                        per_face[face]['selected_stage'] = 'seam_partial'
+                for face in seam_report.get('skipped_faces', []):
+                    per_face[face]['seam'] = 'blocked'
+                from .frame_end_color import effect_notes
+                item_effect_warnings.extend(effect_notes(seam_report.get('end_color', {})))
+                state['seam'] = 'partial'
+                resolution = seam_report.get('continuity_resolution') or {}
+                if resolution.get('method') in ('applied_with_steep_step_warning', 'smoothed_with_steep_step_warning'):
+                    item_effect_warnings.append(dict(face=resolution.get('face'), kind='seam_correction_step_warning',
+                        code='seam_correction_step_warning',
+                        message='四角接缝校色在圆角端过渡偏陡（%.1f，常规上限 %.1f），已照常应用' % (
+                            resolution['max_step_deltaE76'], resolution['limit'])))
+                item_effect_warnings.append(dict(face='frame', kind='partial_frame_seams_applied',
+                    code='partial_frame_seams_applied',
+                    completed_faces=seam_report.get('completed_faces', []),
+                    skipped_faces=seam_report.get('skipped_faces', []),
+                    completed_chains=seam_report.get('completed_chains', []),
+                    skipped_chains=seam_report.get('skipped_chains', []),
+                    message='已完成正常边框端帽校色与可用角链接缝（跳过异常单面关联角链），请复核异常单面'))
+            except ValueError as error:
+                failure('seam', None, error)
+                state['seam'] = 'failed'
+            stage('frame_seams_and_checks', begin)
 
     # This is evidence only. A worse unregistered UV comparison is never a
     # reason to delete successful lighting or a verified structural stage.

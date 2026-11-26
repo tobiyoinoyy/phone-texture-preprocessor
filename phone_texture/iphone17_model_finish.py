@@ -55,7 +55,8 @@ def _current_seam_readings(files, chains, masks, sigma):
     engine=seam_engine()
     low={}
     vis={}
-    for face in FRAMES:
+    faces=sorted({side['name'] for chain in chains for side in chain['sides']})
+    for face in faces:
         rgba=np.asarray(Image.open(files[face]).convert('RGBA'))
         vis[face]=rgba[...,3]>0
         fit=masks[face] & (rgba[...,3]>=240)
@@ -93,6 +94,67 @@ def _current_seam_readings(files, chains, masks, sigma):
             after_p95_deltaE76=float(np.quantile(delta,.95)),after_mean_deltaE76=float(delta.mean())))
     return readings
 
+def _sample_mid_body_lightness(lab, mask, alpha, along, across, distance, length, thickness, face):
+    """Sample uniform mid-body metal inward of the studio lamp highlight shoulder."""
+    opaque = mask & (alpha >= 240) & (across > .25 * thickness) & (across < .75 * thickness)
+    max_d = min(4.2, .46 * length / max(1, thickness))
+    inward = opaque & (distance > 1.85) & (distance < max_d)
+    fallback = opaque & (distance > 1.05) & (distance < 1.85)
+    vals = []
+    for half in (along < length / 2, along >= length / 2):
+        sub = lab[..., 0][inward & half]
+        if len(sub) < 60:
+            sub = lab[..., 0][fallback & half]
+        if len(sub) < 60:
+            raise ValueError('Insufficient plain metal beside frame end: ' + face)
+        # Lower-median quantile (p45) resists residual shoulder specular peaks.
+        vals.append(float(np.quantile(sub, .45)))
+    return vals
+
+
+def _robust_end_low(L, fit, active, face):
+    """Estimate smooth end-cap illumination while ignoring localized dark scuffs/glints.
+
+    Rejects dark scuff pits (< broad - 5 L*) and specular scratches (> broad + 12 L*)
+    in two passes using sigma=7.5 so corner dents never pull `low` down and trigger
+    blown-out white rings around real wear.
+    """
+    broad_den = ndimage.gaussian_filter(fit.astype(float), 9.)
+    if np.any(broad_den[active] < .008):
+        raise ValueError('Frame end lacks metal lighting support: ' + face)
+    broad = ndimage.gaussian_filter(L * fit, 9.) / np.maximum(broad_den, 1e-8)
+    clean = fit & (L >= broad - 5.0) & (L <= broad + 12.0)
+    den1 = ndimage.gaussian_filter(clean.astype(float), 7.5)
+    low1 = ndimage.gaussian_filter(L * clean, 7.5) / np.maximum(den1, 1e-8)
+    ref1 = broad + (low1 - broad) * ease((den1 - .015) / .085)
+    clean2 = fit & (L >= ref1 - 5.0) & (L <= ref1 + 12.0)
+    den2 = ndimage.gaussian_filter(clean2.astype(float), 7.5)
+    low2 = ndimage.gaussian_filter(L * clean2, 7.5) / np.maximum(den2, 1e-8)
+    return broad + (low2 - broad) * ease((den2 - .015) / .085)
+
+
+def _apply_end_lift(a, lab, mask, distance, target, face_mid, face):
+    """Apply smooth cross-antenna end-cap lightness correction with gamut safety."""
+    fit = mask & (a[..., 3] >= 240)
+    # Taper gently across the antenna shoulder so mid-body and endcap never form a cliff.
+    blend = ease((1.75 - distance) / 1.15)
+    active = mask & (blend > 0)
+    if not active.any():
+        return a.copy()
+    low = _robust_end_low(lab[..., 0], fit, active, face)
+    # Keep each face anchored near its own mid-body so darker faces don't jump at antennas.
+    face_target = float(np.clip(target, face_mid - 3.5, face_mid + 3.5))
+    # Dark/black frames (L* < 58) get a tighter positive lift cap to prevent flat pale-gray blocks.
+    dark_t = float(ease((face_mid - 42.0) / 18.0))
+    max_lift = 18.0 + 22.0 * dark_t
+    corrected = lab.copy()
+    corrected[..., 0] += np.clip((face_target - low) * .90, -24.0, max_lift) * blend
+    out = a.copy()
+    safe, _ = lighting.engine('aluminum').preserve_chroma_in_gamut(corrected[active], lab[active])
+    out[active, :3] = lighting.engine('aluminum').lab_to_rgb(safe)
+    return out
+
+
 def _match_frames(files, work, output, records, *, review_alignment=None):
     # Use the same source-bound domains and registration as the approved images.
     # Only terminal metal participates. Buttons, paper, holes and antennas are
@@ -102,7 +164,7 @@ def _match_frames(files, work, output, records, *, review_alignment=None):
     helper = lighting.engine('aluminum')
     match_uv_seams = seam_engine()
     views, references = {}, []
-    arrays, masks, coords = {}, {}, {}
+    arrays, masks, coords, face_mids = {}, {}, {}, {}
     for face in FRAMES:
         a = np.asarray(Image.open(files[face]).convert('RGBA'))
         h,width = a.shape[:2]
@@ -110,14 +172,10 @@ def _match_frames(files, work, output, records, *, review_alignment=None):
         y,x = np.ogrid[:h,:width]
         along,across,length,thickness = (x,y,width,h) if width>h else (y,x,h,width)
         distance = np.minimum(along,length-1-along)/thickness
-        # Sample nearby uniform metal after the corner darkening on both ends.
-        samples = (distance>1.05)&(distance<1.65)&(across>.25*thickness)&(across<.75*thickness)&mask&(a[...,3]>=240)
         lab = helper.rgb_to_lab(a[...,:3])
-        for end in (along<length/2,along>=length/2):
-            values=lab[...,0][samples&end]
-            if len(values)<60:
-                raise ValueError('Insufficient plain metal beside frame end: '+face)
-            references.append(float(np.median(values)))
+        vals = _sample_mid_body_lightness(lab, mask, a[..., 3], along, across, distance, length, thickness, face)
+        references.extend(vals)
+        face_mids[face] = float(np.median(vals))
         arrays[face],masks[face],coords[face] = (a,lab),mask,distance
     source_hashes = {f: w.sha(files[f]) for f in FRAMES}
     current_chains=resized_chains(profile,files)
@@ -136,21 +194,7 @@ def _match_frames(files, work, output, records, *, review_alignment=None):
     for face in FRAMES:
         a,lab = arrays[face]
         mask,distance = masks[face],coords[face]
-        fit=mask&(a[...,3]>=240)
-        den=ndimage.gaussian_filter(fit.astype(float),3.)
-        low=ndimage.gaussian_filter(lab[...,0]*fit,3.)/np.maximum(den,1e-8)
-        blend=ease((1.45-distance)/.72)
-        active=mask&(blend>0)
-        if np.any(den[active]<.06):
-            broad_den=ndimage.gaussian_filter(fit.astype(float),9.)
-            if np.any((den[active]<.06)&(broad_den[active]<.008)):
-                raise ValueError('Frame end lacks metal lighting support: '+face)
-            broad=ndimage.gaussian_filter(lab[...,0]*fit,9.)/np.maximum(broad_den,1e-8)
-            low=broad+(low-broad)*ease((den-.008)/.052)
-        corrected=lab.copy()
-        corrected[...,0]+=np.clip((target-low)*.94,-30,65)*blend
-        out=a.copy()
-        out[active,:3]=helper.lab_to_rgb(corrected)[active]
+        out = _apply_end_lift(a, lab, mask, distance, target, face_mids[face], face)
         src=records/(face+'-ends.png')
         Image.fromarray(out).save(src)
         mp=records/(face+'-metal.png')
@@ -165,7 +209,7 @@ def _match_frames(files, work, output, records, *, review_alignment=None):
              output_dir=str(records/'baseline-frames'),records_dir=str(records/'engine'),width_units=.18,
              guard_pixels=18,sigma=2,protection_feather=0,max_lab_shift=[28,16,16],
              minimum_joint_coverage=.98,maximum_p95_deltaE76=2.,sampling_refinements=2,
-             maximum_correction_step_deltaE76=3.,continuity_retry_sigmas=[2,4],
+             maximum_correction_step_deltaE76=3.,continuity_retry_sigmas=[2,4,6,8],
              continuity_warning_limit_deltaE76=8.)
     w.save(records/'job.json',job)
     effect_warnings = []
@@ -236,6 +280,119 @@ def finish_frames(files, work, output, records, *, review_alignment=None):
         report.update(initial_seams=report['seams'], seams=end_color['seams'],
                       output_sha256=end_color['output_sha256'], already_matched=False)
     return report
+
+
+def finish_frames_partial(files, work, output, records, eligible_faces, *, review_alignment=None):
+    """Partial standard-17 frame finish on eligible faces and active chains."""
+    from .frame_end_color import effect_notes, finish as finish_end_color
+
+    eligible = [f for f in FRAMES if f in eligible_faces]
+    if not eligible:
+        raise ValueError('No eligible standard frames for partial finish')
+    profile = w.read(PROFILE)
+    records.mkdir(parents=True, exist_ok=False)
+    helper = lighting.engine('aluminum')
+    match_uv_seams = seam_engine()
+    arrays, masks, coords, references, face_mids = {}, {}, {}, [], {}
+    for face in eligible:
+        a = np.asarray(Image.open(files[face]).convert('RGBA'))
+        h, width = a.shape[:2]
+        mask = aligned_metal(work, face, (width, h), review_alignment=review_alignment) & (a[..., 3] > 0)
+        y, x = np.ogrid[:h, :width]
+        along, across, length, thickness = (x, y, width, h) if width > h else (y, x, h, width)
+        distance = np.minimum(along, length - 1 - along) / thickness
+        lab = helper.rgb_to_lab(a[..., :3])
+        try:
+            vals = _sample_mid_body_lightness(lab, mask, a[..., 3], along, across, distance, length, thickness, face)
+            references.extend(vals)
+            face_mids[face] = float(np.median(vals))
+        except ValueError:
+            pass
+        arrays[face], masks[face], coords[face] = (a, lab), mask, distance
+    if not references:
+        raise ValueError('Insufficient plain metal beside eligible frame ends')
+    target = float(np.median(references))
+    views = {}
+    baseline_dir = records / 'matched-frames'
+    baseline_dir.mkdir(parents=True)
+    for face in eligible:
+        a, lab = arrays[face]
+        mask, distance = masks[face], coords[face]
+        try:
+            out = _apply_end_lift(a, lab, mask, distance, target, face_mids.get(face, target), face)
+        except ValueError:
+            shutil.copy2(files[face], baseline_dir / (face + '.png'))
+            mp = records / (face + '-metal.png')
+            Image.fromarray((mask * 255).astype('uint8')).save(mp)
+            pp = records / (face + '-excluded.png')
+            Image.fromarray((~mask * 255).astype('uint8')).save(pp)
+            views[face] = dict(source=str(baseline_dir / (face + '.png')), editable_mask=str(mp), protected_mask=str(pp))
+            continue
+        src = records / (face + '-ends.png')
+        Image.fromarray(out).save(src)
+        mp = records / (face + '-metal.png')
+        Image.fromarray((mask * 255).astype('uint8')).save(mp)
+        pp = records / (face + '-excluded.png')
+        Image.fromarray((~mask * 255).astype('uint8')).save(pp)
+        views[face] = dict(source=str(src), editable_mask=str(mp), protected_mask=str(pp))
+    eligible_set = set(eligible)
+    all_chains = [c for c in profile['chains']]
+    active_raw = [c for c in all_chains if set(c['names']) <= eligible_set]
+    skipped_chains = [dict(pair=list(c['names']), reason='ineligible_face') for c in all_chains if not (set(c['names']) <= eligible_set)]
+    active_chains = resized_chains(dict(chains=active_raw), files) if active_raw else []
+    effect_warnings = []
+    matched_chains = []
+    matched_faces = set()
+    if active_chains:
+        chain_faces = sorted({s['name'] for c in active_chains for s in c['sides']})
+        w.save(records / 'current-chains.json', dict(chains=active_chains))
+        w.save(records / 'scene.json', {})
+        job = dict(scene=str(records / 'scene.json'), seam_chains=str(records / 'current-chains.json'),
+                   views={f: views[f] for f in chain_faces}, output_dir=str(baseline_dir),
+                   records_dir=str(records / 'current-engine'), width_units=.18, guard_pixels=18,
+                   sigma=2, protection_feather=0, max_lab_shift=[28, 16, 16],
+                   minimum_joint_coverage=.98, maximum_p95_deltaE76=2., sampling_refinements=2,
+                   maximum_correction_step_deltaE76=3., continuity_retry_sigmas=[2, 4, 6, 8],
+                   continuity_warning_limit_deltaE76=8.)
+        w.save(records / 'current-job.json', job)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                checks = match_uv_seams.run(records / 'current-job.json')
+            resolution = checks.get('continuity_resolution')
+            if resolution and 'warning_limit' in resolution:
+                effect_warnings.append(dict(resolution, stage='current'))
+            matched_chains = active_chains
+            matched_faces = set(chain_faces)
+        except ValueError as exc:
+            for c in active_chains:
+                skipped_chains.append(dict(pair=list(c['names']), reason=str(exc)))
+    for face in eligible:
+        if face not in matched_faces:
+            shutil.copy2(views[face]['source'], baseline_dir / (face + '.png'))
+    end_color = finish_end_color(baseline_dir, output, records / 'end-color', masks, matched_chains,
+                                 sigma=2, width_units=.18, partial=True)
+    for face in eligible:
+        a, _ = arrays[face]
+        out = np.asarray(Image.open(output / (face + '.png')))
+        if not np.array_equal(out[..., 3], a[..., 3]) or not np.array_equal(out[~masks[face]], a[~masks[face]]):
+            raise ValueError('Partial standard frame finish changed geometry or nonmetal: ' + face)
+    seams = end_color.get('seams', []) if end_color.get('status') == 'applied' else (
+        _current_seam_readings({f: output / (f + '.png') for f in matched_faces}, matched_chains, masks, 2) if matched_chains else [])
+    result = dict(seams=seams, reference_L=target, model_sha256=profile['model_sha256'],
+                  profile_sha256=w.sha(PROFILE), partial=True,
+                  completed_faces=sorted(eligible),
+                  skipped_faces=sorted(set(FRAMES) - eligible_set),
+                  completed_chains=[list(c['names']) for c in matched_chains],
+                  skipped_chains=skipped_chains,
+                  input_sha256={f: w.sha(files[f]) for f in eligible},
+                  output_sha256={f: w.sha(output / (f + '.png')) for f in eligible},
+                  end_color=end_color, end_color_notes=effect_notes(end_color))
+    if effect_warnings:
+        result['continuity_warnings'] = effect_warnings
+    resolution = end_color.get('continuity_resolution') or {}
+    if resolution.get('warning_limit'):
+        result.setdefault('continuity_warnings', []).append(dict(resolution, stage='end_color'))
+    return result
 
 
 def verified_frame_finish(report, hashes):

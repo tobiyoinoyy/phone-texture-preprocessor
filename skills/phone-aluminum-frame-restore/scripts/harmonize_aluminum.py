@@ -202,6 +202,93 @@ def bounded_lab_offset(current, proposed):
     return result, int(limited.sum())
 
 
+def gamut_safe_lab(source, proposed, *, max_hue_shift_deg=None,
+                   hue_min_chroma=22.0, hue_min_lightness=55.0):
+    """Project proposed Lab displacements into sRGB without single-channel hue-clipping.
+
+    Supports arbitrary leading dimensions (..., 3). When max_hue_shift_deg is set,
+    bright high-chroma pixels (e.g. oxidized anodized metal) smoothly bound hue
+    rotation while allowing dark/desaturated shadow ends full colour recovery.
+    """
+    src = np.asarray(source, dtype=float)
+    dst = np.array(proposed, dtype=float, copy=True)
+    orig_shape = dst.shape
+    src2 = src.reshape(-1, 3)
+    dst2 = dst.reshape(-1, 3)
+    if max_hue_shift_deg is not None and len(src2):
+        src_c = np.hypot(src2[:, 1], src2[:, 2])
+        dst_c = np.hypot(dst2[:, 1], dst2[:, 2])
+        # Smooth ramp so there is no step discontinuity near the threshold.
+        tc = np.clip((src_c - hue_min_chroma) / 8.0, 0.0, 1.0)
+        tl = np.clip((src2[:, 0] - hue_min_lightness) / 8.0, 0.0, 1.0)
+        guard = (tc * tc * (3.0 - 2.0 * tc)) * (tl * tl * (3.0 - 2.0 * tl))
+        active = (guard > 0.0) & (dst_c > 1e-6)
+        if active.any():
+            h_src = np.arctan2(src2[active, 2], src2[active, 1])
+            h_dst = np.arctan2(dst2[active, 2], dst2[active, 1])
+            dh = (h_dst - h_src + np.pi) % (2.0 * np.pi) - np.pi
+            lim = np.deg2rad(float(max_hue_shift_deg))
+            clamped = np.clip(dh, -lim, lim)
+            h_new = h_src + dh + guard[active] * (clamped - dh)
+            c_keep = dst_c[active]
+            dst2[active, 1] = c_keep * np.cos(h_new)
+            dst2[active, 2] = c_keep * np.sin(h_new)
+    linear = lab_to_linear_rgb(dst2)
+    limited = np.any((linear < -1e-7) | (linear > 1.0 + 1e-7), axis=1)
+    if limited.any():
+        start = src2[limited]
+        change = dst2[limited] - start
+        # Direct ray from src -> dst works best when lifting shadows (dL >= 0),
+        # so chroma scales cleanly with lightness. When darkening bright
+        # boundary-clipped highlights (dL < 0, e.g. R=255 with +da), a direct
+        # ray can leave sRGB at t=0+ and trap lo=0. Moving L inward first
+        # recovers sRGB headroom so both darkening and chroma restoration apply
+        # smoothly without step cliffs.
+        darkening = change[:, 0] < 0.0
+        resolved = start.copy()
+        if np.any(~darkening):
+            st_u = start[~darkening]
+            ch_u = change[~darkening]
+            lo = np.zeros(len(st_u), dtype=float)
+            hi = np.ones(len(st_u), dtype=float)
+            for _ in range(16):
+                mid = 0.5 * (lo + hi)
+                trial = lab_to_linear_rgb(st_u + mid[:, None] * ch_u)
+                fits = np.all((trial >= -1e-7) & (trial <= 1.0 + 1e-7), axis=1)
+                lo = np.where(fits, mid, lo)
+                hi = np.where(fits, hi, mid)
+            resolved[~darkening] = st_u + lo[:, None] * ch_u
+        if np.any(darkening):
+            st_d = start[darkening]
+            ch_d = change[darkening]
+            # Stage 1: move L toward target first (moves away from R/G/B=1 ceiling).
+            ch_l = np.zeros_like(ch_d)
+            ch_l[:, 0] = ch_d[:, 0]
+            lo_l = np.zeros(len(st_d), dtype=float)
+            hi_l = np.ones(len(st_d), dtype=float)
+            for _ in range(14):
+                mid = 0.5 * (lo_l + hi_l)
+                trial = lab_to_linear_rgb(st_d + mid[:, None] * ch_l)
+                fits = np.all((trial >= -1e-7) & (trial <= 1.0 + 1e-7), axis=1)
+                lo_l = np.where(fits, mid, lo_l)
+                hi_l = np.where(fits, hi_l, mid)
+            mid_pt = st_d + lo_l[:, None] * ch_l
+            # Stage 2: apply remaining chroma displacement from the in-gamut L point.
+            ch_ab = np.zeros_like(ch_d)
+            ch_ab[:, 1:] = ch_d[:, 1:]
+            lo_ab = np.zeros(len(st_d), dtype=float)
+            hi_ab = np.ones(len(st_d), dtype=float)
+            for _ in range(14):
+                mid = 0.5 * (lo_ab + hi_ab)
+                trial = lab_to_linear_rgb(mid_pt + mid[:, None] * ch_ab)
+                fits = np.all((trial >= -1e-7) & (trial <= 1.0 + 1e-7), axis=1)
+                lo_ab = np.where(fits, mid, lo_ab)
+                hi_ab = np.where(fits, hi_ab, mid)
+            resolved[darkening] = mid_pt + lo_ab[:, None] * ch_ab
+        dst2[limited] = resolved
+    return dst2.reshape(orig_shape), int(limited.sum())
+
+
 def color_mode(config):
     mode = config.get('color_mode', 'source_lightness')
     if mode not in ('source_lightness', 'shared_color'):

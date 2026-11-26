@@ -147,19 +147,32 @@ def continue_review(case, sku, review_dir=None):
                 stages[face] = 'bottom_registration'
             except (ValueError,RuntimeError,cv2.error) as exc:
                 notes.append(dict(stage='bottom_registration', face=face, error=str(exc)))
-    from .iphone17_model_finish import FRAMES, finish_frames
+    from .iphone17_model_finish import FRAMES, finish_frames, finish_frames_partial
     frame_finish = None
     try:
         unavailable = [f for f in FRAMES if geometry_states[f] != 'geometry']
-        if unavailable:
-            raise ValueError('接缝缺少已确认的边框几何：' + '、'.join(unavailable))
-        for f in FRAMES:
-            if not (review/'material-inputs'/f/'main_surface.png').is_file():
-                raise ValueError('接缝缺少本机边框金属蒙版：' + f)
-        finished = review/'frame-finish'
-        frame_finish = finish_frames(selected,review,finished,review/'frame-seam-records',
-                                     review_alignment=frame_alignment)
-        selected.update({f:finished/(f+'.png') for f in FRAMES})
+        missing_masks = [f for f in FRAMES if not (review/'material-inputs'/f/'main_surface.png').is_file()]
+        if not unavailable and not missing_masks:
+            finished = review/'frame-finish'
+            frame_finish = finish_frames(selected,review,finished,review/'frame-seam-records',
+                                         review_alignment=frame_alignment)
+            selected.update({f:finished/(f+'.png') for f in FRAMES})
+        else:
+            eligible = [f for f in FRAMES if geometry_states[f] in ('geometry', 'contact_candidate')
+                        and (review/'material-inputs'/f/'main_surface.png').is_file()]
+            if not eligible:
+                if unavailable:
+                    raise ValueError('接缝缺少已确认的边框几何：' + '、'.join(unavailable))
+                raise ValueError('接缝缺少本机边框金属蒙版：' + '、'.join(missing_masks))
+            finished = review/'frame-finish'
+            frame_finish = finish_frames_partial(selected, review, finished, review/'frame-seam-records',
+                                                 eligible, review_alignment=frame_alignment)
+            selected.update({f: finished/(f+'.png') for f in frame_finish['completed_faces']})
+            notes.append(dict(stage='seam', partial=True,
+                              completed_faces=frame_finish['completed_faces'],
+                              skipped_faces=frame_finish['skipped_faces'],
+                              skipped_chains=frame_finish['skipped_chains'],
+                              error='部分边框异常，仅完成正常边框端帽校色与可用角链接缝：跳过 ' + '、'.join(frame_finish['skipped_faces'])))
     except ValueError as exc:
         notes.append(dict(stage='seam',error=str(exc)))
     from .iphone17_back_finish import finish_back

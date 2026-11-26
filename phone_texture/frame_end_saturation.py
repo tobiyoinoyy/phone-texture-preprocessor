@@ -8,20 +8,25 @@ from . import lighting
 from .frame_end_color import smoothstep
 
 
-def in_gamut_chroma(engine, lab, ratio):
+def in_gamut_chroma(engine, lab, ratio, src_rgb=None):
     """Move along the original hue at fixed lightness, staying inside sRGB."""
     low = np.zeros_like(ratio)
     high = np.ones_like(ratio)
     trial = lab.copy()
-    for _ in range(9):
+    for _ in range(12):
         mid = (low + high) * .5
         trial[:, 1:] = lab[:, 1:] * (1 + mid * ratio)[:, None]
         linear = engine.lab_to_linear_rgb(trial)
-        valid = (linear.min(axis=1) >= -1e-7) & (linear.max(axis=1) <= 1 + 1e-7)
+        valid = (linear.min(axis=1) >= 0.0) & (linear.max(axis=1) <= 1.0 - 1e-4)
         low = np.where(valid, mid, low)
         high = np.where(valid, high, mid)
     trial[:, 1:] = lab[:, 1:] * (1 + low * ratio)[:, None]
-    return engine.lab_to_rgb(trial)
+    out = engine.lab_to_rgb(trial)
+    if src_rgb is not None:
+        unchanged = (low <= 0) | (ratio <= 0)
+        if unchanged.any():
+            out[unchanged] = src_rgb[unchanged]
+    return out
 
 
 def enhance(rgba, mask, ends, strength):
@@ -54,7 +59,8 @@ def enhance(rgba, mask, ends, strength):
         gain *= smoothstep((cosine - .63) / .27) * smoothstep((chroma - 4) / 5)
         gain *= smoothstep((reference - 9) / 5)
         dest = result[:, ::direction]
-        dest[rows, columns, :3] = in_gamut_chroma(engine, lab, gain / np.maximum(chroma, 1e-8))
+        dest[rows, columns, :3] = in_gamut_chroma(
+            engine, lab, gain / np.maximum(chroma, 1e-8), src_rgb=image[rows, columns, :3])
     return result.swapaxes(0, 1) if vertical else result
 
 
@@ -64,6 +70,17 @@ def finish(baseline, records, masks, decisions, chains, sigma):
     records = Path(records)
     records.mkdir()
     originals = {f: np.array(Image.open(path).convert('RGBA')) for f, path in baseline.items()}
+    if not chains:
+        selected = dict(baseline)
+        changed = []
+        for face, source in originals.items():
+            result = enhance(source, masks[face], decisions[face], .12)
+            if not np.array_equal(result, source):
+                path = records / (face + '.png')
+                Image.fromarray(result).save(path)
+                selected[face] = path
+                changed.append(face)
+        return selected, dict(profile='A1.5', strength=.12 if changed else 0., changed=changed, seams=[])
     for strength in (.12, .10, .08, .06, .04, .02):
         selected = dict(baseline)
         changed = []
@@ -80,6 +97,6 @@ def finish(baseline, records, masks, decisions, chains, sigma):
             checks = _current_seam_readings(selected, chains, masks, sigma)
         except ValueError as error:
             return baseline, dict(profile='A1.5', strength=0., changed=[], reason=str(error))
-        if len(checks) == 4 and all(c['after_p95_deltaE76'] <= 2. for c in checks):
+        if len(checks) == len(chains) and all(c['after_p95_deltaE76'] <= 2. for c in checks):
             return selected, dict(profile='A1.5', strength=strength, changed=changed, seams=checks)
     return baseline, dict(profile='A1.5', strength=0., changed=[], reason='four_corner_colour_limit')

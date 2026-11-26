@@ -571,13 +571,18 @@ def rear_panel(image):
         index=int(peaks[-1] if last else peaks[np.argmax(values[peaks])])+lo
         return index,float(profile[index])
     left,ls=peak(vertical,.04,.13);right,rs=peak(vertical,.87,.96)
-    top,ts=peak(horizontal,.27,.39,True);bottom,bs=peak(horizontal,.90,.99)
-    if min(ls,rs,ts,bs)<2 or not .7*w<right-left<.95*w:
+    top,ts=peak(horizontal,.27,.39,True)
+    bottom_fallback=None
+    try:
+        bottom,bs=peak(horizontal,.90,.99)
+    except ValueError:
+        bottom,bs=None,0.0
+    if not .7*w<right-left<.95*w or min(ls,rs,ts)<2:
         raise ValueError('Rear panel has insufficient independent seam evidence')
     angles=np.linspace(.08,np.pi/2-.08,100)
-    def measure_corners(top_y):
+    def measure_corners(top_y, bot_y):
         found=[]
-        for x,y,sx,sy in [(left,top_y,1,1),(right,top_y,-1,1),(left,bottom,1,-1),(right,bottom,-1,-1)]:
+        for x,y,sx,sy in [(left,top_y,1,1),(right,top_y,-1,1),(left,bot_y,1,-1),(right,bot_y,-1,-1)]:
             radii=np.arange(int(w*.035),int(w*.2))
             scores=[]
             for r in radii:
@@ -587,7 +592,42 @@ def rear_panel(image):
             supported=not (max(scores)<2 or radius in (radii[0],radii[-1]))
             found.append(dict(radius=radius,mean_seam_evidence=max(scores),supported=supported))
         return found
-    corners=measure_corners(top)
+    if bottom is None or bs<2:
+        # OPT-05: On dark anodized backs (e.g. deep blue) where the centered QC sticker
+        # and lower studio shadow attenuate the 0.3..0.7 horizontal median ridge below 2.0,
+        # require strong independent support on the other three edges (>= 6.0), re-measure
+        # on sticker-free flanks inside the rim-thickness prior band, and verify all four
+        # corners independently before accepting.
+        if min(ls,rs,ts)<6.0:
+            raise ValueError('Rear panel has insufficient independent seam evidence')
+        rim=int(round(.5*(left+(w-1-right))))
+        lo_b=max(int(h*.90),h-1-int(round(rim*1.45)))
+        hi_b=min(int(h*.99),h-1-int(round(rim*.60))+1)
+        flank_l=np.median(ridge[:,int(w*.18):int(w*.40)],axis=1)
+        flank_r=np.median(ridge[:,int(w*.60):int(w*.82)],axis=1)
+        flanks=np.median(ridge[:,np.r_[int(w*.18):int(w*.40),int(w*.60):int(w*.82)]],axis=1)
+        cand_rows=[]
+        if hi_b>lo_b+4:
+            flank_idx=lo_b+int(np.argmax(flanks[lo_b:hi_b]))
+            flank_score=float(flanks[flank_idx])
+            side_max=max(float(flank_l[flank_idx]),float(flank_r[flank_idx]))
+            if flank_score>=.9 and side_max>=1.2:
+                cand_rows.append((flank_idx,flank_score,'sticker_free_flank_peak'))
+            sym_idx=int(np.clip(h-1-rim,lo_b,hi_b-1))
+            if sym_idx!=flank_idx and (flank_score>=.9 or side_max>=1.2):
+                cand_rows.append((sym_idx,float(flanks[sym_idx]),'side_rim_symmetry_prior'))
+        best_choice=None
+        for cand_bot,cand_score,cand_mode in cand_rows:
+            cc=measure_corners(top,cand_bot)
+            if all(c['supported'] for c in cc):
+                corner_min=min(c['mean_seam_evidence'] for c in cc)
+                if best_choice is None or corner_min>best_choice[0]:
+                    best_choice=(corner_min,cand_bot,cand_score,cand_mode,cc)
+        if best_choice is None:
+            raise ValueError('Rear panel has insufficient independent seam evidence')
+        _,bottom,bs,bottom_fallback,corners=best_choice
+    else:
+        corners=measure_corners(top,bottom)
     weak=[i for i,c in enumerate(corners) if not c['supported']]
     if len(weak)>1:
         # A strong camera-plateau lower bevel near 0.28*h can raise the 0.25*max
@@ -600,7 +640,7 @@ def rear_panel(image):
             cand_top=int(p)+lo_t
             if cand_top<=top:
                 continue
-            cand_corners=measure_corners(cand_top)
+            cand_corners=measure_corners(cand_top,bottom)
             cand_weak=[i for i,c in enumerate(cand_corners) if not c['supported']]
             if len(cand_weak)<=1:
                 top,ts=cand_top,float(horizontal[cand_top])
@@ -622,8 +662,11 @@ def rear_panel(image):
         r=c['radius'];cx=x+sx*r;cy=y+sy*r
         corner=((xx-cx)*sx<0)&((yy-cy)*sy<0)
         panel &= ~corner|((xx-cx)**2+(yy-cy)**2<=r*r)
-    return panel,dict(method='source_inset_panel_seam_v1',bounds=[left,top,right,bottom],
+    proof=dict(method='source_inset_panel_seam_v1',bounds=[left,top,right,bottom],
         edge_evidence=[ls,ts,rs,bs],corners=corners,source_rgba_sha256=digest_image_array(a))
+    if bottom_fallback is not None:
+        proof['bottom_seam_fallback']=bottom_fallback
+    return panel,proof
 
 
 def digest_image_array(a):

@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 from scipy.ndimage import gaussian_filter1d
-from harmonize_aluminum import rgb_to_lab, lab_to_rgb, gaussian, digest, inward_weight
+from harmonize_aluminum import rgb_to_lab, lab_to_rgb, gamut_safe_lab, gaussian, digest, inward_weight
 from extract_uv_seams import build as extract_chains
 
 
@@ -219,7 +219,14 @@ def run(job_path):
         for _ in range(refinements):
             predicted={}
             for name,src in originals.items():
-                lab=rgb_to_lab(lab_to_rgb(labs[name]+fields[name]*weights[name][...,None]))
+                effective=allows[name]&bands[name]
+                if effective.any():
+                    proposed=labs[name][effective]+fields[name][effective]*weights[name][effective,None]
+                    safe,_=gamut_safe_lab(labs[name][effective],proposed)
+                    lab=labs[name].copy()
+                    lab[effective]=rgb_to_lab(lab_to_rgb(safe))
+                else:
+                    lab=labs[name]
                 fit=allows[name]&(src[...,3]>=240)
                 den=gaussian(fit.astype(float),job.get('sigma',3))
                 predicted[name]=gaussian(lab*fit[...,None],job.get('sigma',3))/np.maximum(den[...,None],1e-8)
@@ -246,7 +253,13 @@ def run(job_path):
             arc=chain['arc'];ss=np.linspace(0,arc[-1],192);samples=[];metric_valid=np.ones(len(ss),bool)
             for side in chain['sides']:
                 name=side['name'];effective=allows[name]&bands[name]
-                lab=np.where(effective[...,None],rgb_to_lab(lab_to_rgb(labs[name]+fields[name]*weights[name][...,None])),labs[name])
+                if effective.any():
+                    proposed=labs[name][effective]+fields[name][effective]*weights[name][effective,None]
+                    safe,_=gamut_safe_lab(labs[name][effective],proposed)
+                    lab=labs[name].copy()
+                    lab[effective]=rgb_to_lab(lab_to_rgb(safe))
+                else:
+                    lab=labs[name]
                 fit=allows[name]&(originals[name][...,3]>=240);den=gaussian(fit.astype(float),job.get('sigma',3))
                 normalized=gaussian(lab*fit[...,None],job.get('sigma',3))/np.maximum(den[...,None],1e-8)
                 p,_=resample_side(side,arc,ss);samples.append(sample(normalized,p))
@@ -296,7 +309,11 @@ def run(job_path):
     checks={};outputs={}
     for n,src in originals.items():
         effective=allows[n]&bands[n]
-        corrected=lab_to_rgb(labs[n]+fields[n]*weights[n][...,None]);dst=src.copy();dst[effective,:3]=corrected[effective]
+        dst=src.copy()
+        if effective.any():
+            proposed=labs[n][effective]+fields[n][effective]*weights[n][effective,None]
+            safe,_=gamut_safe_lab(labs[n][effective],proposed)
+            dst[effective,:3]=lab_to_rgb(safe)
         Image.fromarray(dst).save(output/(n+'.png'))
         saved=np.array(Image.open(output/(n+'.png')).convert('RGBA'))
         assert np.array_equal(saved[...,3],src[...,3])

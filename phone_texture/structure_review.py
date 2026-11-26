@@ -172,9 +172,20 @@ def mapping(files, side, cfg):
     elif basis != 'back_image':
         raise ValueError('This gate verifies image space; model UV needs separate scene validation')
     target = source.copy(); target[indices] = target_rows
+    mid_shift = int(cfg.get('middle_shift_px', 0))
+    if mid_shift != 0:
+        mid_indices = cfg.get('middle_indices')
+        if (not isinstance(mid_indices, list) or len(mid_indices) != 2
+                or any(type(v) is not int for v in mid_indices)
+                or mid_indices[0] != indices[1] + 1 or mid_indices[1] != indices[2] - 1):
+            raise ValueError('Valid middle anchor indices required for rigid button shift')
+        target[mid_indices[0]] = source[mid_indices[0]] + mid_shift
+        target[mid_indices[1]] = source[mid_indices[1]] + mid_shift
     anchor_matrix(target, h, w, 'target')
     buttons = intervals(cfg['button_ranges'], h)
-    if any(lo <= max(source[indices[1]].max(), target[indices[1]].max()) or hi >= min(source[indices[2]].min(), target[indices[2]].min()) for lo, hi in buttons):
+    if any(lo <= source[indices[1]].max() or hi >= source[indices[2]].min()
+           or lo + mid_shift <= target[indices[1]].max() or hi + mid_shift >= target[indices[2]].min()
+           or lo + mid_shift < 0 or hi + mid_shift > h for lo, hi in buttons):
         raise ValueError('Button ranges must sit between the two antennas')
     if not cfg.get('button_basis'):
         raise ValueError('Independent button review basis required')
@@ -200,8 +211,9 @@ def verify(before, after, spec):
             expected = np.asarray(warp_rows(Image.fromarray(a), source, target))
             if not np.array_equal(expected, b):
                 raise ValueError('Output does not match reviewed source-pixel remapping')
+            mid_shift = int(cfg.get('middle_shift_px', 0))
             for lo, hi in buttons:
-                if not np.array_equal(a[lo:hi], b[lo:hi]):
+                if not np.array_equal(a[lo:hi], b[lo + mid_shift:hi + mid_shift]):
                     raise ValueError('Structure remapping changed button/card tray pixels')
             for lo,hi in cfg.get('outline_ranges',[]):
                 if not np.array_equal(a[lo:hi],b[lo:hi]):
@@ -226,6 +238,7 @@ def verify(before, after, spec):
                 checks[name] = dict(measured_rows=measured.tolist(), target_rows=desired.tolist(), error_px=error.tolist(), width_error_px=width.tolist())
             result[sku][side] = dict(input_sha256=digest(files[side]), output_sha256=digest(after[sku][side]),
                                      checks=checks, button_pixels_unchanged=True,
+                                     button_rigid_shift_px=mid_shift,
                                      pixel_measurement_method=('final_paired_source_edges' if paired is not None
                                                                else 'window_median_signed_gradient'),
                                      alignment_basis=cfg.get('basis', 'back_image'),

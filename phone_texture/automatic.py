@@ -589,8 +589,9 @@ def export_complete_candidates(attempts,work,output):
 def run(source,work=None,output=None,*,jobs=1,device='auto',skus=None,single_name='SKU_01',cpu_threads=1,
         inference_slots=None,experimental_concurrency=False,model=None,protection_policy='sticker_only',review_fallback='fail',lighting_profile='accepted-shadow-lift-v2',resume_geometry_from=None,bottom_alignment='appearance',source_body_reference_review=False,
         saved_review_manifest=None,saved_review_manifest_sha256=None,require_geometry_resume=False,
-        side_candidate_review=False,debug_evidence=False):
+        side_candidate_review=False,debug_evidence=False,verify_slot_consistency=True):
     from .frame_seams import profile
+    if type(verify_slot_consistency) is not bool:raise ValueError('verify_slot_consistency must be an explicit bool')
     if type(debug_evidence) is not bool:raise ValueError('debug_evidence must be an explicit bool')
     if type(source_body_reference_review) is not bool:raise ValueError('source_body_reference_review must be an explicit bool')
     if type(require_geometry_resume) is not bool:raise ValueError('require_geometry_resume must be an explicit bool')
@@ -619,9 +620,17 @@ def run(source,work=None,output=None,*,jobs=1,device='auto',skus=None,single_nam
     names=[single_name] if is_single else (skus or sorted(p.name for p in source.iterdir() if p.is_dir() and not p.name.startswith('.')))
     if not names or len(names)!=len(set(names)):raise ValueError('Empty or duplicate SKU selection')
     # Validate the entire queue before any expensive inference.
+    slot_errors = []
     for name in names:
         if Path(name).name!=name or name in ('.','..'):raise ValueError('Unsafe SKU name')
-        w.face_files(source if is_single else source/name)
+        sku_files = w.face_files(source if is_single else source/name)
+        if verify_slot_consistency:
+            from .view_recognition import verify_slot_consistency as _check_slots, format_slot_mismatch_error
+            slot_check = _check_slots(sku_files, standard=False)
+            if not slot_check['consistent']:
+                slot_errors.append(format_slot_mismatch_error(name, slot_check))
+    if slot_errors:
+        raise ValueError('\n'.join(slot_errors))
     saved_review_descriptors={}
     saved_review_digest=None
     if saved_review_manifest is not None:
@@ -744,5 +753,8 @@ def run(source,work=None,output=None,*,jobs=1,device='auto',skus=None,single_nam
             write(work/'partial-candidate-manifest.json',dict(generated=len(names_exported),total=len(tasks),
                 visual_approved=0,notice='Only complete six-face candidates are exported; incomplete SKUs are listed, not presented as completed.',
                 items=[candidate_manifest_item(row) for row in result]))
+    from .cli import auto_exit_semantics
+    _, exit_category, warning_flag = auto_exit_semantics(report)
+    report.update(exit_category=exit_category, warning_flag=warning_flag)
     write(work/'report.json',report)
     return report

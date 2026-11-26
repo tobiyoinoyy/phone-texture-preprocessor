@@ -366,3 +366,91 @@ def inspect_images(paths, standard=False):
     if not complete and not errors:
         errors.append('未识别出完整六面')
     return dict(images=images, complete=complete, errors=errors)
+
+
+def verify_slot_consistency(files, *, standard=False):
+    """Lightweight pre-flight check that named 6-face slots match visual view identity.
+
+    Only flags high-confidence contradictions (e.g. top.jpg recognized as bottom,
+    left.jpg recognized as right). Uncertain or synthetic images without a confident
+    contradiction are never falsely rejected.
+    """
+    from . import side_camera_position as side_cam, source_cap_recognition as cap
+    from . import workspace as w
+
+    if isinstance(files, (str, Path)):
+        files = w.face_files(Path(files))
+    checks = {}
+    mismatches = []
+    for slot in FACES:
+        if slot not in files:
+            continue
+        path = Path(files[slot])
+        try:
+            rgb = read_rgb(path)
+            rec = _recognize_atlas(path)
+        except (OSError, ValueError, cv2.error):
+            checks[slot] = dict(slot=slot, detected_face=None, method='unreadable')
+            continue
+        detected = rec['face']
+        method = rec['method']
+        if (rec['suggested_face'] in ('left', 'right')
+                and max(rec.get('scores', {}).get(f, 0) for f in ('left', 'right')) >= .85):
+            try:
+                cam = side_cam.classify(rgb)
+            except (OSError, ValueError, cv2.error):
+                cam = dict(face=None)
+            if cam.get('face') is not None:
+                detected = cam['face']
+                method = cam['method']
+        if detected is None and rec['suggested_face'] in ('top', 'bottom') and rec['score'] >= .90:
+            try:
+                proof = cap.classify(rgb)
+            except (OSError, ValueError, cv2.error):
+                proof = dict(face=None)
+            selected = proof.get('face')
+            if (selected is not None and rec['scores'][selected] >= .90
+                    and rec['scores'][selected] - max(
+                        rec['scores'][f] for f in FACES if f not in ('top', 'bottom')) >= .025):
+                detected = selected
+                method = 'source_cap_port_or_camera_projection'
+        if standard and detected is None:
+            match = (standard_back_match(path) if rec['suggested_face'] in ('front', 'back')
+                     else standard_cap_match(path))
+            if match is not None:
+                detected = match['face']
+                method = match['method']
+        entry = dict(slot=slot, file=str(path), detected_face=detected,
+                     suggested_face=rec.get('suggested_face'), method=method,
+                     score=rec.get('score'), margin=rec.get('margin'))
+        checks[slot] = entry
+        if detected is not None and detected != slot:
+            mismatches.append(entry)
+    by_slot = {m['slot']: m['detected_face'] for m in mismatches}
+    suggested_swaps = []
+    paired = set()
+    for slot, target in by_slot.items():
+        if slot in paired:
+            continue
+        if by_slot.get(target) == slot:
+            suggested_swaps.append(sorted([slot, target], key=lambda f: FACES.index(f)))
+            paired.update((slot, target))
+    unpaired = [dict(slot=m['slot'], detected_face=m['detected_face'])
+                for m in mismatches if m['slot'] not in paired]
+    return dict(consistent=not mismatches, checks=checks, mismatches=mismatches,
+                suggested_swaps=suggested_swaps, unpaired_mismatches=unpaired)
+
+
+def format_slot_mismatch_error(sku, result):
+    """Build a concise actionable error listing exact swap suggestions."""
+    parts = []
+    for a, b in result.get('suggested_swaps', []):
+        parts.append(f'{a}↔{b}')
+    for item in result.get('unpaired_mismatches', []):
+        parts.append(f"{item['slot']}→实为{item['detected_face']}")
+    details = '; '.join(
+        f"{m['slot']}({Path(m['file']).name}) 识别为 {m['detected_face']} [{m['method']}]"
+        for m in result.get('mismatches', []))
+    swaps_text = '、'.join(parts) if parts else '请核对六面命名'
+    return (f'六面槽位/方向一致性校验未通过（{sku}）：建议交换槽位 {swaps_text}'
+            f'（{details}）。请修正原图槽位后重试，或显式传 --no-verify-slot-consistency 跳过。')

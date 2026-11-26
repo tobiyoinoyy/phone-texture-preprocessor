@@ -59,7 +59,8 @@ def process_case(args):
                    model_frame_finish=report.get('model_frame_finish'), stage_status=dict(geometry=geometry_status,
                        lighting='complete' if len(lit)==6 else 'degraded' if len(lit|degraded)==6 else
                                 'partial' if lit or degraded else 'blocked',
-                       structure='complete' if complete else 'blocked', seam='complete' if seam_checked else 'blocked'),
+                       structure='complete' if complete else 'blocked',
+                       seam='complete' if seam_checked else 'partial' if (report.get('model_frame_finish') or {}).get('partial') else 'blocked'),
                    item_effect_warnings=report.get('item_effect_warnings', []) + [dict(code='frame_seam_correction_gradient', face=item['face'],
                        message='四角色差通过，局部校色过渡较陡', error=str(round(item['max_step_deltaE76'], 2)))
                        for item in (report.get('model_frame_finish') or {}).get('continuity_warnings', [])]
@@ -76,7 +77,7 @@ def process_case(args):
     return row
 
 
-def run(source, work, output, names, jobs, single=False):
+def run(source, work, output, names, jobs, single=False, *, verify_slot_consistency=True):
     source, work, output = pipeline.separate_paths(source, work, output)
     if not 1 <= jobs <= 8 or not names or len(set(names)) != len(names):
         raise ValueError('无效的标准版批次参数')
@@ -84,11 +85,19 @@ def run(source, work, output, names, jobs, single=False):
         raise ValueError('无效的 SKU 目录名')
     if single and names != [source.name]:
         raise ValueError('单台原图目录与批次名称不符')
+    tasks = [(source if single else source/n, work, output, n) for n in names]
+    slot_errors = []
+    for folder, _, _, name in tasks:
+        sku_files = w.face_files(folder)
+        if verify_slot_consistency:
+            from .view_recognition import verify_slot_consistency as _check_slots, format_slot_mismatch_error
+            slot_check = _check_slots(sku_files, standard=True)
+            if not slot_check['consistent']:
+                slot_errors.append(format_slot_mismatch_error(name, slot_check))
+    if slot_errors:
+        raise ValueError('\n'.join(slot_errors))
     pipeline.fresh(work)
     pipeline.fresh(output)
-    tasks = [(source if single else source/n, work, output, n) for n in names]
-    for folder, *_ in tasks:
-        w.face_files(folder)
     work.mkdir(parents=True)
     output.mkdir(parents=True)
     from .automatic import initialize_worker
@@ -105,8 +114,14 @@ def run(source, work, output, names, jobs, single=False):
         status = 'review_candidates_needs_visual_review'
     else:
         status = 'partial_candidates_needs_visual_review' if exported else 'failed'
+    source_preserved = sum(r.get('status') == 'source_preserved_needs_review' for r in rows)
+    effect_warnings = sum(r.get('status') == 'full_stages_effect_warning_needs_review' for r in rows)
     report = dict(model='iphone17', status=status, total=len(rows), processed=processed,
-                  generated=len(exported), attempts=rows, exported_skus=exported)
+                  generated=len(exported), source_preserved_candidates=source_preserved,
+                  effect_warning_candidates=effect_warnings, attempts=rows, exported_skus=exported)
+    from .cli import auto_exit_semantics
+    _, exit_category, warning_flag = auto_exit_semantics(report)
+    report.update(exit_category=exit_category, warning_flag=warning_flag)
     if status.startswith(('partial','review')):
         w.save(work/'partial-candidate-manifest.json', dict(generated=len(exported), items=rows))
     w.save(work/'report.json', report)
@@ -121,4 +136,5 @@ if __name__ == '__main__':
     parser.add_argument('--skus', dest='names', required=True, nargs='+')
     parser.add_argument('--jobs', type=int, default=1)
     parser.add_argument('--single', action='store_true')
+    parser.add_argument('--verify-slot-consistency', action=argparse.BooleanOptionalAction, default=True)
     raise SystemExit(0 if run(**vars(parser.parse_args()))['generated'] else 2)

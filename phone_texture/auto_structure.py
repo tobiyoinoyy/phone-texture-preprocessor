@@ -445,6 +445,42 @@ def propose(files, coordinate_mode='body_endpoints', antenna_evidence=None, side
                 raise ValueError('No stationary rail between measured antenna transitions')
             buttons=[[middle_lo,middle_hi]]
             proof['hardware_ranges']='stationary_middle_without_button_localization'
+        # OPT-06: When both antennas share a common rigid longitudinal shift relative
+        # to the own-back reference (side capture offset/perspective), rigidly shift
+        # the middle hardware span by the same integer pixel delta so buttons and
+        # SIM tray stay aligned with the antennas with zero stretch/resampling blur.
+        d_top=float(np.mean(desired[:2]-np.median(measured_lines[:2],axis=1)))
+        d_bot=float(np.mean(desired[2:]-np.median(measured_lines[2:],axis=1)))
+        raw_mid_shift=int(round(.5*(d_top+d_bot)))
+        mid_shift=0
+        if (coordinate_mode in ('canvas_pixel_centers',sbr.MODE)
+                and proof.get('hardware_ranges')!='stationary_middle_without_button_localization'
+                and abs(raw_mid_shift)>=4):
+            # Prefer centered controls if noisy rim contours sit too close to antennas.
+            cand_lo,cand_hi,cand_buttons=middle_lo,middle_hi,buttons
+            top_lim=max(float(measured_lines[1].max()),float(desired[1]))+14.0
+            bot_lim=min(float(measured_lines[2].min()),float(desired[2]))-14.0
+            if cand_lo+raw_mid_shift<=top_lim or cand_hi+raw_mid_shift>=bot_lim:
+                ctrl_btns,_=hardware_ranges(image,controls_only=True,optional=True)
+                if ctrl_btns:
+                    c_lo=min(r[0] for r in ctrl_btns)-3;c_hi=max(r[1] for r in ctrl_btns)+3
+                    if c_lo>upper+4 and c_hi<lower-4 and c_lo+raw_mid_shift>top_lim and c_hi+raw_mid_shift<bot_lim:
+                        cand_lo,cand_hi,cand_buttons=c_lo,c_hi,ctrl_btns
+                        proof['hardware_ranges']='controls_only_for_rigid_middle_shift'
+            max_mag=max(25,int(round(.025*sh)))
+            min_allowed=int(np.ceil(top_lim-cand_lo))
+            max_allowed=int(np.floor(bot_lim-cand_hi))
+            clamped=int(np.clip(raw_mid_shift,max(-max_mag,min_allowed),min(max_mag,max_allowed)))
+            old_top_gap=cand_lo-float(measured_lines[1].max())
+            new_top_gap=(cand_lo+clamped)-float(desired[1])
+            old_bot_gap=float(measured_lines[2].min())-cand_hi
+            new_bot_gap=float(desired[2])-(cand_hi+clamped)
+            if (clamped!=0 and old_top_gap>=12 and old_bot_gap>=12
+                    and new_top_gap>=12 and new_bot_gap>=12
+                    and .55<=new_top_gap/old_top_gap<=1.75
+                    and .55<=new_bot_gap/old_bot_gap<=1.75):
+                middle_lo,middle_hi,buttons=cand_lo,cand_hi,cand_buttons
+                mid_shift=clamped
         anchors=np.vstack([measured_lines[0:2],np.full(sw,middle_lo),np.full(sw,middle_hi),measured_lines[2:4]])
         antenna_indices=[0,1,4,5];outline_ranges=[]
         if coordinate_mode in ('canvas_pixel_centers',sbr.MODE):
@@ -467,6 +503,9 @@ def propose(files, coordinate_mode='body_endpoints', antenna_evidence=None, side
                 antenna_rows=br,x_range=back_x,search_windows=windows(br,h),signs=bs,
                 physical_side=side,edge_in_back_image='right' if side=='left' else 'left',
                 view_orientation='unmirrored_rear',source_detection=bproof),measurements=measurements)
+        if mid_shift!=0:
+            cfg['middle_shift_px']=int(mid_shift)
+            cfg['middle_indices']=[antenna_indices[1]+1,antenna_indices[2]-1]
         if coordinate_mode==sbr.MODE:
             cfg['back']['source_body_reference']=body_reference
             cfg['reference_review_required']=True

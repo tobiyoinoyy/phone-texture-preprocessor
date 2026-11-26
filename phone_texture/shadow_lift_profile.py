@@ -69,22 +69,46 @@ def reference(a, domain, engine, *, lab=None):
     mask = np.array(Image.open(domain.get('fit_mask', domain['mask'])).convert('L')) > 0
     mask &= a[..., 3] >= 250
     percentile = 75 if 'antenna' in domain['name'] else 85
-    for hh, ww in ((7, 7), (3, 12), (12, 3), (1, 24), (24, 1)):
-        support = ndimage.uniform_filter(mask.astype(float), (hh, ww), mode='constant') >= 1-1e-6
-        yy, xx = np.nonzero(support)
-        if not len(xx):
-            continue
-        means = ndimage.uniform_filter(lab[..., 0], (hh, ww), mode='nearest')
-        squares = ndimage.uniform_filter(lab[..., 0]**2, (hh, ww), mode='nearest')
-        deviation = np.sqrt(np.maximum(0, squares-means**2))
-        target = np.percentile(means[yy, xx], percentile)
-        index = int(np.argmin(abs(means[yy, xx]-target)+.15*deviation[yy, xx]))
-        y0, x0 = int(yy[index])-hh//2, int(xx[index])-ww//2
-        box = [x0, y0, x0+ww, y0+hh]
-        if not mask[y0:y0+hh, x0:x0+ww].all():
-            raise ValueError('Reference patch crosses a source material boundary')
-        return box, dict(percentile=percentile, patch_xyxy=box,
-            patch_source_median_L=float(np.median(lab[y0:y0+hh, x0:x0+ww, 0])))
+    # On colored anodized frames (median chroma >= 15), avoid anchoring the
+    # p85 target on an sRGB channel-clipped specular glare patch (max RGB >= 254
+    # that is brighter than body median AND hue/chroma-bleached relative to
+    # normal paint). Never pull the target below the domain's own median L*.
+    search_mask = mask
+    med_L = None
+    if domain.get('name') == 'main_surface' and mask.any():
+        chroma = np.hypot(lab[..., 1], lab[..., 2])
+        med_chroma = float(np.median(chroma[mask]))
+        if med_chroma >= 15.0:
+            med_L = float(np.median(lab[mask, 0]))
+            med_a = float(np.median(lab[mask, 1]))
+            bleached = (
+                (a[..., :3].max(axis=2) >= 254)
+                & (lab[..., 0] > med_L + 3.0)
+                & ((chroma < 0.92 * med_chroma) | ((med_a > 12.0) & (lab[..., 1] < 0.82 * med_a)))
+            )
+            if bleached.any():
+                unbleached = mask & ~bleached
+                if int(unbleached.sum()) >= max(64, int(mask.sum() * 0.35)):
+                    search_mask = unbleached
+    for candidate_mask in ((search_mask, mask) if search_mask is not mask else (mask,)):
+        for hh, ww in ((7, 7), (3, 12), (12, 3), (1, 24), (24, 1)):
+            support = ndimage.uniform_filter(candidate_mask.astype(float), (hh, ww), mode='constant') >= 1-1e-6
+            yy, xx = np.nonzero(support)
+            if not len(xx):
+                continue
+            means = ndimage.uniform_filter(lab[..., 0], (hh, ww), mode='nearest')
+            squares = ndimage.uniform_filter(lab[..., 0]**2, (hh, ww), mode='nearest')
+            deviation = np.sqrt(np.maximum(0, squares-means**2))
+            target = float(np.percentile(means[yy, xx], percentile))
+            if candidate_mask is not mask and med_L is not None:
+                target = max(med_L, target)
+            index = int(np.argmin(abs(means[yy, xx]-target)+.15*deviation[yy, xx]))
+            y0, x0 = int(yy[index])-hh//2, int(xx[index])-ww//2
+            box = [x0, y0, x0+ww, y0+hh]
+            if not mask[y0:y0+hh, x0:x0+ww].all():
+                raise ValueError('Reference patch crosses a source material boundary')
+            return box, dict(percentile=percentile, patch_xyxy=box,
+                patch_source_median_L=float(np.median(lab[y0:y0+hh, x0:x0+ww, 0])))
     raise ValueError('No complete opaque reference patch '+domain['name'])
 
 
