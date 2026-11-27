@@ -696,9 +696,10 @@ def _trim_frame_stand_lip(a, original, raw, top, bottom, x_extent):
     if not (.18 <= span_frac <= .76):
         return None
     # 2. Measure exposed stand-free left/right flanks directly from the masked alpha.
+    # Start at 8% inward from x0/x1 to stay clear of curved outer corner bevels.
     dilated_stand = ndimage.binary_dilation(main_stand, iterations=12)
-    l_cols = np.arange(int(x0 + .06 * bw), int(x0 + .22 * bw))
-    r_cols = np.arange(int(x1 - .22 * bw), int(x1 - .06 * bw))
+    l_cols = np.arange(int(x0 + .08 * bw), int(x0 + .22 * bw))
+    r_cols = np.arange(int(x1 - .22 * bw), int(x1 - .08 * bw))
     l_cols = l_cols[~dilated_stand[l_cols]]
     r_cols = r_cols[~dilated_stand[r_cols]]
     if len(l_cols) < 12 or len(r_cols) < 12:
@@ -713,12 +714,14 @@ def _trim_frame_stand_lip(a, original, raw, top, bottom, x_extent):
     y220_r = h - 1 - np.argmax(m220[::-1, r_cols], axis=0) - bot_y[r_cols]
     y128_l = h - 1 - np.argmax(m128[::-1, l_cols], axis=0) - bot_y[l_cols]
     y128_r = h - 1 - np.argmax(m128[::-1, r_cols], axis=0) - bot_y[r_cols]
-    if (np.percentile(np.abs(y220_l - np.median(y220_l)), 95) > 1.8 or
-            np.percentile(np.abs(y220_r - np.median(y220_r)), 95) > 1.8):
+    p95_l = float(np.percentile(np.abs(y220_l - np.median(y220_l)), 95))
+    p95_r = float(np.percentile(np.abs(y220_r - np.median(y220_r)), 95))
+    if p95_l > 2.0 or p95_r > 2.0:
         return None
     fl_220, fr_220 = float(np.median(y220_l)), float(np.median(y220_r))
     fl_128, fr_128 = float(np.median(y128_l)), float(np.median(y128_r))
-    if abs(fl_220 - fr_220) > 2.2 or abs(fl_128 - fr_128) > 2.2:
+    max_tilt = 4.5 if (p95_l <= 0.8 and p95_r <= 0.8) else 3.0
+    if abs(fl_220 - fr_220) > max_tilt or abs(fl_128 - fr_128) > max_tilt:
         return None
     # 3. Check protrusion of stand columns past the flanking rail.
     s_valid = s_idx[m220[:, s_idx].any(axis=0)]
@@ -876,7 +879,7 @@ def frame_geometry(matte, face, stage_sink=None,source_image=None,separate_suppo
     lower=np.polyval(bottom,x)+lower_allowance
     coverage=np.clip(np.minimum(y+1,lower)-np.maximum(y,upper),0,1)
     a[...,3]=np.minimum(a[...,3],np.rint(255*coverage).astype(np.uint8))
-    if face in ('top', 'bottom') and separate_support_edge:
+    if face in ('top', 'bottom'):
         stand_lip_trim = _trim_frame_stand_lip(a, original, raw, top, bottom, proof.get('x_extent'))
         if stand_lip_trim is not None:
             proof['stand_lip_trim'] = stand_lip_trim

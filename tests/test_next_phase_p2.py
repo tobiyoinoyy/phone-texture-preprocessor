@@ -192,3 +192,64 @@ def test_opt07_trim_frame_stand_lip_removes_central_ledge_only_when_stand_attach
     orig_no_stand = masked.copy()
     assert auto_geometry._trim_frame_stand_lip(no_stand, orig_no_stand, raw, top_rail, bot_rail, [x0, x1]) is None
     assert np.array_equal(no_stand, orig_no_stand)
+
+
+def test_opt07_frame_geometry_runs_stand_lip_trim_for_iphone17_even_without_separate_support_edge(monkeypatch):
+    h, w = 220, 600
+    x0, x1 = 40, 560
+    top_rail = np.array([0.0, 40.0])
+    bot_rail = np.array([0.0, 141.0])
+    raw = np.full((h, w, 3), 235, dtype=np.uint8)
+    raw[40:139, x0:x1] = [42, 44, 48]  # black standard iPhone 17 frame
+    raw[139:195, 160:420] = [110, 110, 112]  # neutral gray stand lip
+    matte = np.zeros((h, w, 4), dtype=np.uint8)
+    matte[..., :3] = raw
+    matte[40:139, x0:x1, 3] = 255
+    matte[139, x0:x1, 3] = 170
+    matte[140, x0:x1, 3] = 70
+    matte[139:195, 160:420, 3] = 255
+    # Stub rail fitter so test exercises frame_geometry's gate with separate_support_edge=False.
+    monkeypatch.setattr(auto_geometry, 'frame_rails', lambda a, r: (top_rail, bot_rail, {'x_extent': [x0, x1]}))
+    monkeypatch.setattr(auto_geometry, '_bottom_upper_body_rail', lambda a, r, t, b, xe: (t, None))
+    result, proof = auto_geometry.frame_geometry(
+        Image.fromarray(matte), 'bottom',
+        source_image=Image.fromarray(raw),
+        separate_support_edge=False,
+        model='iphone17',
+    )
+    assert 'stand_lip_trim' in proof
+    assert proof['stand_lip_trim']['method'] == 'flank_matched_central_stand_lip_trim_v1'
+    out_a = np.asarray(result)[..., 3]
+    # Center bottom row should match exposed flanks rather than protruding downward by 2-3px.
+    flank_y = np.median(np.argmax((out_a[:, 60:110] >= 128)[::-1, :], axis=0))
+    center_y = np.median(np.argmax((out_a[:, 200:350] >= 128)[::-1, :], axis=0))
+    assert abs(center_y - flank_y) <= 1.0
+
+
+def test_opt07_trim_frame_stand_lip_handles_corner_bevel_and_mild_rail_tilt():
+    h, w = 220, 600
+    x0, x1 = 40, 560
+    bw = x1 - x0
+    top_rail = np.array([0.0, 40.0])
+    bot_rail = np.array([0.0, 141.0])
+    raw = np.full((h, w, 3), 235, dtype=np.uint8)
+    raw[40:141, x0:x1] = [44, 58, 86]  # deep blue body
+    raw[138:195, 160:420] = [115, 115, 117]  # gray stand lip
+    original = np.zeros((h, w, 4), dtype=np.uint8)
+    original[..., :3] = raw
+    # Mild linear flank tilt (~2.6px across width) + curved outer 7% bevel.
+    for col in range(x0, x1):
+        frac = (col - x0) / float(bw)
+        y_edge = int(round(137.0 + 2.6 * frac))
+        if frac < 0.075 or frac > 0.925:
+            y_edge -= 3
+        original[40:y_edge, col, 3] = 255
+        original[y_edge, col, 3] = 160
+        original[y_edge + 1, col, 3] = 60
+    original[137:195, 160:420, 3] = 255
+    masked = original.copy()
+    masked[142:, :, 3] = 0
+    proof = auto_geometry._trim_frame_stand_lip(masked, original, raw, top_rail, bot_rail, [x0, x1])
+    assert proof is not None
+    assert proof['method'] == 'flank_matched_central_stand_lip_trim_v1'
+    assert float(np.median(masked[141, 200:380, 3])) == 0
