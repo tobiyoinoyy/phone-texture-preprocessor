@@ -372,6 +372,13 @@ def job(source,face,folder,structure):
             else:
                 proof['material_notes']=['天线边缘不清，按实拍边框整体调光']
         regions.append(('main_surface',remaining,[max(3,h*.018),max(3,w*.12)],False))
+    main_hk_offset = 0.0
+    if face in ('top', 'bottom', 'left', 'right'):
+        from . import lighting as _lighting
+        from .shadow_lift_profile import high_key_neutral_metal_gate, high_key_target_offset_L
+        frame_lab = _lighting.engine('aluminum').rgb_to_lab(a[..., :3])
+    else:
+        frame_lab = None
     for name,mask,sigma,contour in regions:
         mask &= visible&~sticker
         if (mask&(a[...,3]>=240)).sum()<20:raise ValueError('Insufficient material evidence: '+name)
@@ -379,6 +386,15 @@ def job(source,face,folder,structure):
         d=dict(name=name,mask=path,reference_boxes=[ref],sigma=sigma,strength=[.72,0,0],feather=0,correction_smooth=1.5)
         if name=='camera_capsule':
             d['strength']=[0.,0.,0.]
+        if frame_lab is not None and name=='main_surface':
+            hk_info = high_key_neutral_metal_gate(frame_lab, mask & (a[..., 3] >= 250))
+            if hk_info is not None:
+                ref_L = float(np.median(frame_lab[ref[1]:ref[3], ref[0]:ref[2], 0]))
+                hk_off = high_key_target_offset_L(ref_L, d['strength'][0])
+                if hk_off < 0.0:
+                    d['high_key_target_offset_L'] = hk_off
+                    main_hk_offset = hk_off
+                    proof['high_key_neutral_metal'] = dict(hk_info, ref_L=round(ref_L, 3), high_key_target_offset_L=hk_off)
         if contour:
             reliable=mask&(a[...,3]>=240)
             shoulder=float(ndimage.distance_transform_edt(~reliable)[mask&(a[...,3]>=128)].max())
@@ -387,6 +403,11 @@ def job(source,face,folder,structure):
             d['fallback_contour_source_inset_limit'] = max(8., w*.045)
             if face=='back':d['contour_alpha_mask']=body_path
         domains.append(d)
+    if main_hk_offset < 0.0:
+        # Keep aluminum button faces tone-matched with their surrounding white frame.
+        for d in domains:
+            if d['name'].startswith('hardware_') and d['name'].endswith('_face'):
+                d['high_key_target_offset_L'] = main_hk_offset
     sticker_path=save_mask(folder/'paper.png',sticker)
     required=save_mask(folder/'required-editable.png',allowed)
     view=dict(name=face,source=str(Path(source).resolve()),source_sha256=digest(source),

@@ -952,6 +952,12 @@ def process_view(item, target, defaults):
         local_target = target
         if domain.get('reference_boxes'):
             local_target, _ = target_color({'views': [dict(source=str(path), reference_boxes=domain['reference_boxes'])]})
+        high_key_offset_L = float(domain.get('high_key_target_offset_L', 0.0))
+        if high_key_offset_L:
+            if not np.isfinite(high_key_offset_L) or not (-6.0 <= high_key_offset_L <= 0.0):
+                raise ValueError('high_key_target_offset_L must be finite within [-6, 0]')
+            local_target = np.array(local_target, copy=True)
+            local_target[0] = max(0.0, local_target[0] + high_key_offset_L)
         source_reference=np.array(local_target,copy=True)
         if profile_info is not None:
             local_target=np.array(local_target,copy=True);local_target[0]=0.

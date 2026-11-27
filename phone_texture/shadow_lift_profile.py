@@ -63,12 +63,55 @@ def printed_label_sigma(a, label, face):
                       source_fit_support_threshold_unchanged=True)
 
 
-def reference(a, domain, engine, *, lab=None):
+HIGH_KEY_MAX_MEDIAN_CHROMA = 6.5
+HIGH_KEY_MIN_P85_L = 93.0
+HIGH_KEY_ANCHOR_PERCENTILE = 65
+HIGH_KEY_RAMP_START_L = 92.5
+HIGH_KEY_RAMP_SPAN_L = 5.5
+HIGH_KEY_MAX_EFFECTIVE_DARKEN_L = 3.2
+
+
+def high_key_neutral_metal_gate(lab, fit_mask):
+    """Detect overexposed low-chroma white/silver frame metal strictly from this source.
+
+    Returns audit metrics dict when median chroma <= 6.5 (excluding all colored
+    finishes: Lavender >= 7.4, Sage Green >= 10.6, Mist Blue >= 16.1, Deep Blue,
+    Cosmic Orange) AND p85 L* >= 93.0 (excluding Black <= 68 and normal silver).
+    Otherwise returns None so non-high-key or colored phones are untouched.
+    """
+    if fit_mask is None or int(np.count_nonzero(fit_mask)) < 64:
+        return None
+    sub = lab[fit_mask]
+    med_chroma = float(np.median(np.hypot(sub[:, 1], sub[:, 2])))
+    p50_L, p65_L, p85_L = [float(v) for v in np.percentile(sub[:, 0], [50.0, 65.0, 85.0])]
+    if med_chroma > HIGH_KEY_MAX_MEDIAN_CHROMA or p85_L < HIGH_KEY_MIN_P85_L:
+        return None
+    return dict(
+        method='opt08_scheme_a_per_source_high_key_v1',
+        median_chroma=round(med_chroma, 3),
+        source_p50_L=round(p50_L, 3),
+        source_p65_L=round(p65_L, 3),
+        source_p85_L=round(p85_L, 3),
+        cross_sku_template_used=False,
+    )
+
+
+def high_key_target_offset_L(ref_L, strength_L):
+    """Compute gentle -0..-3.2 L* target offset for high-key neutral white/silver."""
+    t = float(np.clip((float(ref_L) - HIGH_KEY_RAMP_START_L) / HIGH_KEY_RAMP_SPAN_L, 0.0, 1.0))
+    if t <= 0.0:
+        return 0.0
+    effective_delta = -HIGH_KEY_MAX_EFFECTIVE_DARKEN_L * t
+    return round(float(np.clip(effective_delta / max(0.5, float(strength_L)), -4.8, 0.0)), 4)
+
+
+def reference(a, domain, engine, *, lab=None, face=None):
     if lab is None:
         lab = engine.rgb_to_lab(a[..., :3])
     mask = np.array(Image.open(domain.get('fit_mask', domain['mask'])).convert('L')) > 0
     mask &= a[..., 3] >= 250
     percentile = 75 if 'antenna' in domain['name'] else 85
+    high_key_info = None
     # On colored anodized frames (median chroma >= 15), avoid anchoring the
     # p85 target on an sRGB channel-clipped specular glare patch (max RGB >= 254
     # that is brighter than body median AND hue/chroma-bleached relative to
@@ -76,6 +119,10 @@ def reference(a, domain, engine, *, lab=None):
     search_mask = mask
     med_L = None
     if domain.get('name') == 'main_surface' and mask.any():
+        if face in ('top', 'bottom', 'left', 'right'):
+            high_key_info = high_key_neutral_metal_gate(lab, mask)
+            if high_key_info is not None:
+                percentile = HIGH_KEY_ANCHOR_PERCENTILE
         chroma = np.hypot(lab[..., 1], lab[..., 2])
         med_chroma = float(np.median(chroma[mask]))
         if med_chroma >= 15.0:
@@ -107,8 +154,11 @@ def reference(a, domain, engine, *, lab=None):
             box = [x0, y0, x0+ww, y0+hh]
             if not mask[y0:y0+hh, x0:x0+ww].all():
                 raise ValueError('Reference patch crosses a source material boundary')
-            return box, dict(percentile=percentile, patch_xyxy=box,
+            info = dict(percentile=percentile, patch_xyxy=box,
                 patch_source_median_L=float(np.median(lab[y0:y0+hh, x0:x0+ww, 0])))
+            if high_key_info is not None:
+                info['high_key_neutral_metal'] = high_key_info
+            return box, info
     raise ValueError('No complete opaque reference patch '+domain['name'])
 
 
@@ -147,10 +197,15 @@ def apply(job, face, folder, profile=NAME):
                 acceptance_basis='Original V2 source target; render reference retained separately',
                 acceptance_thresholds_relaxed=False))
             continue
-        box, proof = reference(a, domain, render, lab=lab)
+        box, proof = reference(a, domain, render, lab=lab, face=face)
         domain.update(reference_boxes=[box],
             strength=[.90 if 'antenna' in domain['name'] else .98, 0, 0],
             max_lab_shift=[60, 0, 0])
+        if proof.get('high_key_neutral_metal') is not None:
+            hk_off = high_key_target_offset_L(proof['patch_source_median_L'], domain['strength'][0])
+            if hk_off < 0.0:
+                domain['high_key_target_offset_L'] = hk_off
+                proof['high_key_target_offset_L'] = hk_off
         if face == 'front' and domain['name'] == 'main_surface':
             domain['reference_profile'] = 'contour_depth_lift'
         if face in ('top', 'bottom') and domain['name'] == 'main_surface':

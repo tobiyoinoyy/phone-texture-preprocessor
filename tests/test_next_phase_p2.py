@@ -253,3 +253,87 @@ def test_opt07_trim_frame_stand_lip_handles_corner_bevel_and_mild_rail_tilt():
     assert proof is not None
     assert proof['method'] == 'flank_matched_central_stand_lip_trim_v1'
     assert float(np.median(masked[141, 200:380, 3])) == 0
+
+
+def test_opt08_scheme_a_targets_only_low_chroma_high_key_white_silver_frames(tmp_path):
+    eng = lighting.engine('aluminum')
+    h, w = 120, 300
+    mask_path = tmp_path / 'main.png'
+    Image.fromarray(np.full((h, w), 255, dtype=np.uint8)).save(mask_path)
+    domain = {'name': 'main_surface', 'mask': str(mask_path)}
+
+    # 1. Overexposed neutral silver frame (p85 ~ 98 L*, C ~ 1.5) -> lowers percentile to 65 & negative offset
+    silver = np.full((h, w, 4), 255, dtype=np.uint8)
+    ramp = np.linspace(234, 252, w, dtype=np.uint8)
+    silver[..., 0] = ramp[None, :]
+    silver[..., 1] = ramp[None, :]
+    silver[..., 2] = np.minimum(255, ramp + 1)[None, :]
+    _, proof = shadow_lift_profile.reference(silver, domain, eng, face='bottom')
+    assert proof['percentile'] == 65
+    assert proof['high_key_neutral_metal']['cross_sku_template_used'] is False
+    off = shadow_lift_profile.high_key_target_offset_L(proof['patch_source_median_L'], 0.98)
+    assert -3.3 <= off <= -1.0
+
+    # 2. Light lavender / sage green colored frame (C ~ 11 > 6.5) -> completely untouched (percentile stays 85)
+    lavender = np.full((h, w, 4), 255, dtype=np.uint8)
+    lavender[..., :3] = [235, 224, 246]
+    _, lav_proof = shadow_lift_profile.reference(lavender, domain, eng, face='bottom')
+    assert lav_proof['percentile'] == 85
+    assert 'high_key_neutral_metal' not in lav_proof
+
+    # 3. Normal-exposure silver (L* ~ 89 < 93) & back face -> untouched
+    mild_silver = np.full((h, w, 4), 255, dtype=np.uint8)
+    mild_silver[..., :3] = [224, 224, 225]
+    _, mild_proof = shadow_lift_profile.reference(mild_silver, domain, eng, face='bottom')
+    assert mild_proof['percentile'] == 85
+    assert 'high_key_neutral_metal' not in mild_proof
+    _, back_proof = shadow_lift_profile.reference(silver, domain, eng, face='back')
+    assert back_proof['percentile'] == 85
+    assert 'high_key_neutral_metal' not in back_proof
+
+
+def test_opt08_scheme_a_harmonize_aluminum_applies_high_key_offset_without_hue_shift(tmp_path):
+    eng = lighting.engine('aluminum')
+    h, w = 80, 200
+    img = np.full((h, w, 4), 255, dtype=np.uint8)
+    img[..., :3] = [248, 248, 249]  # blown white metal (L* ~ 97.6)
+    src_path = tmp_path / 'bottom.png'
+    mask_path = tmp_path / 'main.png'
+    out_dir = tmp_path / 'out'
+    rec_dir = tmp_path / 'rec'
+    Image.fromarray(img).save(src_path)
+    Image.fromarray(np.full((h, w), 255, dtype=np.uint8)).save(mask_path)
+    job = {
+        'color_mode': 'source_lightness',
+        'output_dir': str(out_dir),
+        'records_dir': str(rec_dir),
+        'views': [{
+            'name': 'bottom',
+            'source': str(src_path),
+            'source_sha256': eng.digest(src_path),
+            'reference_boxes': [[90, 35, 97, 42]],
+            'domains': [{
+                'name': 'main_surface',
+                'mask': str(mask_path),
+                'reference_boxes': [[90, 35, 97, 42]],
+                'sigma': [8.0, 20.0],
+                'strength': [0.98, 0.0, 0.0],
+                'feather': 0,
+                'correction_smooth': 1.5,
+                'high_key_target_offset_L': -3.0,
+            }],
+        }],
+    }
+    job_path = tmp_path / 'job.json'
+    import json
+    job_path.write_text(json.dumps(job))
+    eng.run(job_path)
+    out = np.asarray(Image.open(out_dir / 'bottom.png').convert('RGBA'))
+    before_L = float(np.median(eng.rgb_to_lab(img[..., :3])[..., 0]))
+    after_lab = eng.rgb_to_lab(out[..., :3])
+    after_L = float(np.median(after_lab[..., 0]))
+    after_C = float(np.median(np.hypot(after_lab[..., 1], after_lab[..., 2])))
+    # Genuinely attenuated by ~3 L* while staying neutral (zero tint/hue shift) & preserving alpha.
+    assert 2.2 <= (before_L - after_L) <= 3.6
+    assert after_C < 1.5
+    assert np.array_equal(out[..., 3], img[..., 3])
