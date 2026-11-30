@@ -190,9 +190,18 @@ def continue_review(case, sku, review_dir=None):
     except ValueError as exc:
         notes.append(dict(face='back', stage='camera_registration', error=str(exc)))
         # Canvas margins can be corrected independently of lens acceptance.
-        from .back_geometry import normalize_back_edges
+        from .back_geometry import normalize_back_edges, normalize_back_side_edges
+        from .iphone17_model_finish import PROFILE as BACK_PROFILE
         try:
             edge_candidate, back_edges = normalize_back_edges(Image.open(selected['back']))
+            try:
+                edge_candidate, side_edges = normalize_back_side_edges(
+                    edge_candidate,
+                    camera_profile=w.read(BACK_PROFILE)['camera'],
+                )
+                back_edges = dict(back_edges, side_edge_normalization=side_edges)
+            except ValueError as side_error:
+                notes.append(dict(face='back', stage='back_side_edges', error=str(side_error)))
             edge_path = review/'checks'/'back-canvas-edges.png'
             edge_candidate.save(edge_path)
             selected['back'] = edge_path

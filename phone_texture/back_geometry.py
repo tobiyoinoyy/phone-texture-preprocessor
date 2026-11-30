@@ -157,3 +157,136 @@ def normalize_back_edges(image):
                        bottom_local_shift_px=float(offset[0]),central_pixels_unchanged=True,
                        top_empty_canvas_rows=0,bottom_empty_canvas_rows=0,
                        boundary_band_height_px=band,top_target_edge_px=top_target,bottom_target_edge_px=.25)
+
+
+def _ease_smoothstep(values):
+    t = np.clip(values, 0., 1.)
+    return t * t * (3. - 2. * t)
+
+
+def _smooth_inward_side_profile(alpha, *, side):
+    """Measure button-free body margin along a vertical straight side rail."""
+    h, _ = alpha.shape
+    y0, y1 = round(.11 * h), round(.89 * h)
+    ys = np.arange(y0, y1, dtype=float)
+    strip = alpha[y0:y1] if side == 'left' else alpha[y0:y1, ::-1]
+    if not (strip.max(axis=1) >= 240).all():
+        raise ValueError(f'{side.capitalize()} rail is incomplete between rounded corners')
+    cols = (strip >= 128).argmax(axis=1)
+    rows = np.arange(len(ys))
+    prev = np.where(cols > 0, strip[rows, np.maximum(0, cols - 1)], 0).astype(float)
+    curr = strip[rows, cols].astype(float)
+    margin = np.maximum(0., cols - 1. + (128. - prev) / np.maximum(curr - prev, 1.))
+
+    # Detrend coarse keystone slope before rolling upper-quantile filtering so
+    # steep perspective tapers do not bias button rejection.
+    n = len(ys)
+    hi_top = float(np.percentile(margin[:max(8, round(.12 * n))], 80))
+    hi_bot = float(np.percentile(margin[round(.70 * n):], 80))
+    y_top, y_bot = float(ys[round(.06 * n)]), float(ys[round(.85 * n)])
+    trend = hi_top + (hi_bot - hi_top) * (ys - y_top) / max(1., y_bot - y_top)
+    detrended = margin - trend
+
+    window = max(31, round(.15 * h) | 1)
+    sigma = max(12., .022 * h)
+    envelope = ndimage.percentile_filter(detrended, 90, size=window, mode='nearest')
+    smooth = trend + ndimage.gaussian_filter1d(envelope, sigma=sigma, mode='nearest')
+    keep = np.ones(n, dtype=bool)
+    for tol_lo in (1.75, 1.5, 1.35):
+        keep = (margin >= smooth - tol_lo) & (margin <= smooth + 2.5)
+        if keep.mean() < .45:
+            raise ValueError(f'{side.capitalize()} side rail lacks sufficient straight body support')
+        interp = np.interp(ys, ys[keep], margin[keep])
+        smooth = ndimage.gaussian_filter1d(interp, sigma=sigma, mode='nearest')
+
+    if np.percentile(np.abs(margin[keep] - smooth[keep]), 95) > 1.8:
+        raise ValueError(f'{side.capitalize()} side rail lacks a stable body contour')
+    return np.interp(np.arange(h), ys, smooth), float(keep.mean())
+
+
+def normalize_back_side_edges(image, *, target_edge=1.5, camera_profile=None):
+    """Align left and right body rails outward to remove protruding-button margin drift.
+
+    Leaves the central body and camera lens disks/rings bit-exact unchanged via
+    a bounded outer horizontal band and a 2D smooth camera-lens guard.
+    """
+    source = np.asarray(image.convert('RGBA'))
+    a = source.copy()
+    h, w = a.shape[:2]
+    margin_left, cov_left = _smooth_inward_side_profile(a[..., 3], side='left')
+    margin_right, cov_right = _smooth_inward_side_profile(a[..., 3], side='right')
+
+    off_left = np.maximum(0., margin_left - target_edge).astype(np.float32)
+    off_right = np.maximum(0., margin_right - target_edge).astype(np.float32)
+    if float(off_left.max()) > 16. or float(off_right.max()) > 16.:
+        raise ValueError('Side edge alignment exceeds bounded local correction')
+    if float(off_left.max()) < .35:
+        off_left[:] = 0.
+    if float(off_right.max()) < .35:
+        off_right[:] = 0.
+
+    band_w = round(.14 * w)
+    if float(off_left.max()) == 0. and float(off_right.max()) == 0.:
+        return Image.fromarray(a), dict(
+            applied=False,
+            target_edge_px=float(target_edge),
+            left_shift_px=[0., 0.],
+            right_shift_px=[0., 0.],
+            left_inlier_ratio=cov_left,
+            right_inlier_ratio=cov_right,
+            min_dx=1.,
+            band_width_px=band_w,
+            central_pixels_unchanged=True,
+        )
+
+    flat_w = round(.06 * w)
+    yy, xx = np.mgrid[:h, :band_w].astype(np.float32)
+    tx = _ease_smoothstep((band_w - 1. - xx) / max(1., band_w - flat_w)).astype(np.float32)
+
+    cam_guard = np.ones_like(tx)
+    if camera_profile is not None:
+        ref = np.asarray(camera_profile['reference_size'], dtype=float)
+        sx_scale, sy_scale = w / ref[0], h / ref[1]
+        centers = np.asarray(camera_profile['centers_px'], dtype=float) * np.array([sx_scale, sy_scale])
+        radius = float(np.mean(camera_profile['radii_px'])) * sx_scale
+        cy = np.clip(yy, centers[0, 1], centers[1, 1])
+        cx = np.interp(cy, centers[:, 1], centers[:, 0])
+        dist = np.hypot(xx - cx, yy - cy)
+        cam_guard = _ease_smoothstep((dist - 1.18 * radius) / (.44 * radius)).astype(np.float32)
+
+    def move_band(arr, offset_y, guard):
+        if float(offset_y.max()) <= 0.:
+            return arr, 1.
+        weight = (tx * guard).astype(np.float32)
+        sx = (xx + offset_y[:, None] * weight).astype(np.float32)
+        min_dx = float(np.min(np.diff(sx, axis=1)))
+        if min_dx < .50:
+            raise ValueError('Side edge alignment would compress the photographed border')
+        pad_src = int(np.ceil(float(offset_y.max()))) + 2
+        src_w = min(arr.shape[1], band_w + pad_src)
+        pm = arr[:, :src_w].astype(np.float32)
+        pm[..., :3] *= pm[..., 3:] / 255.
+        moved = cv2.remap(pm, sx, yy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0, 0))
+        moved[..., :3] *= 255. / np.maximum(moved[..., 3:], 1e-8)
+        moved_u8 = np.clip(moved.round(), 0, 255).astype(np.uint8)
+        active = weight > 0
+        arr[:, :band_w][active] = moved_u8[active]
+        return arr, min_dx
+
+    a, min_dx_left = move_band(a, off_left, cam_guard)
+    flipped = a[:, ::-1].copy()
+    flipped, min_dx_right = move_band(flipped, off_right, np.ones_like(tx))
+    a = flipped[:, ::-1].copy()
+    if not np.array_equal(source[:, band_w:-band_w], a[:, band_w:-band_w]):
+        raise ValueError('Back side edge normalization moved the central body')
+    return Image.fromarray(a), dict(
+        applied=True,
+        target_edge_px=float(target_edge),
+        left_shift_px=[float(off_left.min()), float(off_left.max())],
+        right_shift_px=[float(off_right.min()), float(off_right.max())],
+        left_inlier_ratio=cov_left,
+        right_inlier_ratio=cov_right,
+        min_dx=min(min_dx_left, min_dx_right),
+        band_width_px=band_w,
+        central_pixels_unchanged=True,
+    )
