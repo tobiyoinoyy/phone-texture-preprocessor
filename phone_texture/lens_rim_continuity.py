@@ -36,7 +36,9 @@ def _corrected_shadow_arc(raw, candidate, coords, flat, tracks, depth, radii, sc
     angles = np.arange(len(tracks))
     radius = tracks[:, 1]
     exterior = _polar(flat.astype(np.float32), coords) > .97
-    eligible = (radius > outer + 3 * scale) & (depth[:, 1] < .68 * depth[:, 0])
+    weaker_outer = (radius > outer + 3 * scale) & (depth[:, 1] < .78 * depth[:, 0])
+    far_outer = radius > outer + 3.5 * scale
+    eligible = weaker_outer | far_outer
     supported = np.zeros(len(tracks), bool)
     for ang in angles[eligible]:
         peak = np.argmin(abs(radii - radius[ang]))
@@ -45,8 +47,12 @@ def _corrected_shadow_arc(raw, candidate, coords, flat, tracks, depth, radii, sc
             continue
         before = np.median(raw[ang, reference]) - raw[ang, peak]
         after = np.median(candidate[ang, reference]) - candidate[ang, peak]
-        # The same connected material now agrees with the illuminated plateau.
-        supported[ang] = before >= 6 and abs(after) <= 6 and before - after >= 4
+        # The same connected material now moves substantially toward the illuminated plateau.
+        if weaker_outer[ang]:
+            lifted = abs(after) <= 6 or (after >= 0 and after <= .55 * before)
+            supported[ang] = before >= 5 and before - after >= 4 and lifted
+        else:
+            supported[ang] = before >= 22 and before - after >= 16 and after <= .55 * before
     density = ndi.uniform_filter1d(supported.astype(float), 9, mode='wrap')
     # A short missing measurement within a corroborated shadow must not
     # acquire a new dark line from angular interpolation at its neighbours.
@@ -135,11 +141,17 @@ def review(source_lab, lit_lab, metal, lens, flat=None):
     radius = np.hypot(y-cy,x-cx)
     def angular(values):
         return np.interp(phase,angles,values,period=360)
-    outside = np.maximum(angular(low)-radius,radius-angular(high))
-    t = np.clip((5.5-outside/scale)/3.5,0,1)
+    t_lo = np.clip((5.5 - (angular(low) - radius) / scale) / 3.5, 0, 1)
+    # Clamp the outer taper tightly around the outer groove so rim restoration
+    # does not bleed raw cast shadow out onto the illuminated flat plateau.
+    t_hi = np.clip((2.4 - (radius - angular(high)) / scale) / 1.4, 0, 1)
+    t = np.minimum(t_lo, t_hi)
     alpha = t*t*(3-2*t)*angular(strength)*metal[ys,xs]
     roi = lit_lab[ys,xs,0]
     revised = roi + alpha*(source_lab[ys,xs,0]+angular(field)-roi)
+    if flat is not None:
+        outer_flat = flat[ys, xs] & (radius > angular(high) + 1.0 * scale)
+        revised = np.where(outer_flat, np.maximum(revised, roi), revised)
     coords = [coordinates[0]-ys.start,coordinates[1]-xs.start]
     trial = _polar(revised, coords)
     after = retained(trial)

@@ -159,3 +159,48 @@ def test_independent_seeds_require_three_distinct_thresholds(monkeypatch):
     seeds, _ = camera_metal._independent_seeds(np.zeros((2080, 1000, 4), np.uint8))
     assert np.array_equal(seeds[0], [195., 182., 90.])
     assert seeds[1:] == [None, None]
+
+
+def test_edges_ignores_internal_glass_reflection_separated_by_dark_glass_trough():
+    h, w = 320, 320
+    cx, cy, r = 160.0, 160.0, 95.0
+    yy, xx = np.ogrid[:h, :w]
+    dist = np.hypot(xx - cx, yy - cy)
+    ang = np.rad2deg(np.arctan2(yy - cy, xx - cx)) % 360
+    light = np.full((h, w), 35.0, dtype=np.float32)
+    # Dark outer joint at r=112..114, bright anodized metal ring at r=97..111, black glass inside r<97.
+    light[(dist >= 111.5) & (dist <= 114.5)] = 8.0
+    light[(dist >= 97.0) & (dist < 111.5)] = 58.0
+    light[dist < 97.0] = 2.0
+    # Bright internal reflection inside the black lens glass over a 50-degree arc (ang 335..25).
+    arc = (ang >= 335) | (ang <= 25)
+    light[arc & (dist >= 87.5) & (dist <= 90.0)] = 52.0
+
+    lo, hi, stable = camera_metal._edges(light, [cx, cy, r])
+    arc_deg = (camera_metal.ANGLES >= 335) | (camera_metal.ANGLES <= 25)
+    assert int(stable.sum()) == 360
+    assert np.median(lo[arc_deg]) > 94.0
+    assert np.max(hi - lo) < 0.25 * r
+
+
+def test_edges_snaps_inner_chamfer_inward_jump_back_to_outer_bezel():
+    h, w = 320, 320
+    cx, cy, r = 160.0, 160.0, 97.0
+    yy, xx = np.ogrid[:h, :w]
+    dist = np.hypot(xx - cx, yy - cy)
+    ang = np.rad2deg(np.arctan2(yy - cy, xx - cx)) % 360
+    light = np.full((h, w), 28.0, dtype=np.float32)
+    # Dark outer groove at r=114..116, metallic ring r=99..114, black glass r<99.
+    light[(dist >= 113.5) & (dist <= 116.5)] = 10.0
+    light[(dist >= 99.0) & (dist < 113.5)] = 36.0
+    light[dist < 99.0] = 2.0
+    # Over a 16-deg arc (ang 68..84), an inner chamfer at r=109 has a slightly steeper
+    # drop (36->22) than the dimmer outer rim-to-groove drop (22->10) at r=113.5.
+    arc = (ang >= 68) & (ang <= 84)
+    light[arc & (dist >= 109.0) & (dist < 113.5)] = 22.0
+
+    lo, hi, stable = camera_metal._edges(light, [cx, cy, r])
+    arc_deg = (camera_metal.ANGLES >= 68) & (camera_metal.ANGLES <= 84)
+    assert int(stable.sum()) == 360
+    assert float(hi[arc_deg].min()) > 111.8
+    assert float(np.max(np.abs(hi - np.median(hi)))) < 2.0

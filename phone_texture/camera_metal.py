@@ -135,12 +135,48 @@ def _edges(light, centre):
     outer = np.flatnonzero((offsets > 0.075 * r) & (offsets < 0.245 * r))
     rising = inner[np.argmax(gradient[:, inner], axis=1)]
     falling = outer[np.argmin(gradient[:, outer], axis=1)]
+    # An internal reflection inside the black lens glass can have a steeper
+    # rising edge than the true glass-to-metal rim. When a dark glass trough
+    # separates that rising edge from the metal ring, re-pick strictly outside
+    # the trough so valid outer rim arcs are not rejected for excess width.
+    glass_limit = int(inner[offsets[inner] <= 0.045 * r][-1])
+    for angle in ANGLES:
+        lo_i, hi_i = int(rising[angle]), int(falling[angle])
+        if offsets[lo_i] >= 0.01 * r:
+            continue
+        search_end = min(hi_i - 3, glass_limit + 1)
+        if search_end <= lo_i + 2:
+            continue
+        valley = int(np.argmin(scan[angle, lo_i + 1 : search_end])) + lo_i + 1
+        peak_before = float(scan[angle, lo_i:valley].max())
+        peak_after = float(scan[angle, valley:hi_i].max())
+        if scan[angle, valley] < 12.0 and scan[angle, valley] < min(peak_before, peak_after) - 8.0:
+            cand = inner[inner >= valley]
+            if cand.size:
+                best = int(cand[np.argmax(gradient[angle, cand])])
+                if gradient[angle, best] > 2.0:
+                    rising[angle] = best
+    # An inner metallic chamfer can slightly out-gradient the outer metal-to-joint
+    # step across a 10-25 deg arc, fooling the narrow 15-deg median filter and
+    # letting `flat` invade the dark bezel groove. Snap any inward jump back onto
+    # the smooth 65-deg outer bezel contour whenever a supported outer step exists.
+    hi = r + offsets[falling]
+    ref_hi = ndi.median_filter(hi, 65, mode="wrap")
+    for angle in np.flatnonzero(ref_hi - hi > 1.2):
+        target_off = ref_hi[angle] - r
+        cand = outer[(offsets[outer] >= target_off - 0.7) & (offsets[outer] <= target_off + 2.5)]
+        if cand.size:
+            best = int(cand[np.argmin(gradient[angle, cand])])
+            if gradient[angle, best] < -1.45:
+                falling[angle] = best
     lo, hi = r + offsets[rising], r + offsets[falling]
+    ref_hi = ndi.median_filter(hi, 65, mode="wrap")
     width = hi - lo
     stable = (
         (gradient[ANGLES, rising] > 2)
         & (gradient[ANGLES, falling] < -1.45)
         & (np.abs(hi - ndi.median_filter(hi, 15, mode="wrap")) < 2.5)
+        & (ref_hi - hi < 2.5)
         & (width > 0.048 * r)
         & (width < 0.25 * r)
     )
@@ -394,7 +430,11 @@ def apply(source, source_lab, output_lab, allowed, plan, plateau=None, *, exteri
         confirmed_angles.append(int(np.sum(corroborated["supported"])))
         common_ring = _geometry(shape, corroborated)[0]
         rings = np.maximum(rings, np.minimum(ring, common_ring) * metal)
-        flat &= distance > 2
+        # Never let an unsupported inward jump of `outer` admit the dark bezel
+        # groove into the flat plateau mask.
+        safe_outer = np.where(lens["supported"], hi, np.maximum(hi, ndi.median_filter(hi, 65, mode="wrap")))
+        safe_dist = distance + (np.interp(angle, ANGLES, hi, period=360) - np.interp(angle, ANGLES, safe_outer, period=360))
+        flat &= safe_dist > 2
         geometry.append((lens["centre"], distance, angle, trust))
     for lens, (centre, distance, _, _) in zip(lenses, geometry):
         if sum(lens["supported"]) < 210:
