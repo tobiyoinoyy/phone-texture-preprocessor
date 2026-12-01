@@ -1,0 +1,273 @@
+"""Unit tests for unified backend runtime configuration, JSON schema, and CLI/engine wiring."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from phone_texture import (
+    automatic,
+    cli,
+    face_perspective,
+    frame_end_saturation,
+    post_qa,
+    runtime_config as rc,
+    shadow_lift_profile,
+)
+from phone_texture.lighting import engine
+
+
+def test_shipped_json_schema_matches_builder_and_covers_all_qa_thresholds():
+    built = rc.build_json_schema()
+    shipped = json.loads(rc.SCHEMA_FILE.read_text(encoding='utf-8'))
+    assert shipped == built
+    qa_schema_keys = set(built['properties']['post_qa']['properties']['thresholds']['properties'])
+    assert qa_schema_keys == set(post_qa.DEFAULT_THRESHOLDS.keys())
+    # All 6 promoted hidden thresholds + optional WB review threshold are present
+    for key in (
+        'endcap_chromatic_min_C',
+        'clip_hue_min_C',
+        'gy_hue_shift_min_a',
+        'raw_oxidized_dE_ab_exempt',
+        'raw_wb_cast_review_chroma',
+        'side_lag_min_batch_skus',
+        'side_lag_max_lag_permille',
+    ):
+        assert key in qa_schema_keys
+
+
+def test_validate_config_rejects_unknown_keys_and_invalid_values():
+    with pytest.raises(ValueError, match='Unknown config top-level'):
+        rc.validate_config({'bogus': {}})
+    with pytest.raises(ValueError, match='Unknown lighting key'):
+        rc.validate_config({'lighting': {'nonexistent': 1}})
+    with pytest.raises(ValueError, match='Unknown post_qa threshold key'):
+        rc.validate_config({'post_qa': {'thresholds': {'made_up_gate': 1.0}}})
+    with pytest.raises(ValueError, match='multiple of 32'):
+        rc.validate_config({'geometry': {'birefnet_front_max_side': 1500}})
+    with pytest.raises(ValueError, match='boolean'):
+        rc.validate_config({'pipeline': {'post_qa': 1}})
+    with pytest.raises(ValueError, match='integer'):
+        rc.validate_config({'pipeline': {'jobs': True}})
+    with pytest.raises(ValueError, match='lightness_deadband'):
+        rc.validate_config({'lighting': {'lightness_deadband': [2.0, 2.0]}})
+    with pytest.raises(ValueError, match='strength_scale'):
+        rc.validate_config({'lighting': {'strength_scale': 2.0}})
+    with pytest.raises(ValueError, match='frame_end_saturation_max_strength'):
+        rc.validate_config({'seams': {'frame_end_saturation_max_strength': 0.25}})
+
+
+def test_load_qa_thresholds_supports_flat_wrapped_and_full_config(tmp_path):
+    p_flat = tmp_path / 'flat.json'
+    p_flat.write_text(json.dumps({'overexp_w242_fail_pct': 65.0, 'raw_wb_cast_review_chroma': 8.5}))
+    assert rc.load_qa_thresholds(p_flat) == {'overexp_w242_fail_pct': 65.0, 'raw_wb_cast_review_chroma': 8.5}
+
+    p_wrap = tmp_path / 'wrap.json'
+    p_wrap.write_text(json.dumps({'thresholds': {'endcap_dark_fail_L': 20.0}}))
+    assert rc.load_qa_thresholds(p_wrap) == {'endcap_dark_fail_L': 20.0}
+
+    p_full = tmp_path / 'full.json'
+    p_full.write_text(json.dumps({'schema': rc.SCHEMA, 'post_qa': {'thresholds': {'gy_hue_shift_fail_pct': 6.0}}}))
+    assert rc.load_qa_thresholds(p_full) == {'gy_hue_shift_fail_pct': 6.0}
+
+
+def test_cli_config_schema_subcommand(tmp_path, capsys):
+    assert cli.main(['config-schema']) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out['$schema'].endswith('2020-12/schema')
+
+    assert cli.main(['config-schema', '--defaults']) == 0
+    defs = json.loads(capsys.readouterr().out)
+    assert defs == rc.default_config()
+
+    cfg_path = tmp_path / 'cfg.json'
+    cfg_path.write_text(json.dumps({'lighting': {'strength_scale': 0.85}, 'post_qa': {'gate_auto_exit': True}}))
+    assert cli.main(['config-schema', '--validate', str(cfg_path)]) == 0
+    val_out = json.loads(capsys.readouterr().out)
+    assert val_out['valid'] is True
+    assert val_out['overrides']['lighting']['strength_scale'] == 0.85
+    assert val_out['overrides']['post_qa']['gate_auto_exit'] is True
+
+    bad_path = tmp_path / 'bad.json'
+    bad_path.write_text(json.dumps({'seams': {'unknown_knob': 1}}))
+    with pytest.raises(SystemExit) as exc:
+        cli.main(['config-schema', '--validate', str(bad_path)])
+    assert exc.value.code == 2
+
+
+def test_cli_auto_merges_config_qa_thresholds_and_explicit_cli_overrides(monkeypatch, tmp_path):
+    cfg_path = tmp_path / 'backend.json'
+    cfg_path.write_text(json.dumps({
+        'schema': rc.SCHEMA,
+        'pipeline': {
+            'jobs': 2,
+            'lighting_profile': 'accepted-shadow-lift-v1',
+            'fail_fast_slots': True,
+        },
+        'lighting': {'strength_scale': 0.9, 'warm_metal_mottle_filter_enabled': False},
+        'post_qa': {
+            'render_boards': False,
+            'gate_auto_exit': True,
+            'thresholds': {'overexp_w242_fail_pct': 68.0},
+        },
+    }))
+    th_path = tmp_path / 'qa_extra.json'
+    th_path.write_text(json.dumps({'gy_hue_shift_fail_pct': 6.5}))
+
+    captured = []
+
+    def fake_run(*args, **kwargs):
+        captured.append(kwargs)
+        return {
+            'status': 'processed_needs_visual_review',
+            'processed': 1,
+            'generated': 1,
+            'total': 1,
+            'qa_summary': {'total': 1, 'pass': 0, 'review': 0, 'fail': 1},
+        }
+
+    monkeypatch.setattr(automatic, 'run', fake_run)
+    # Explicit --jobs 3 overrides cfg's jobs=2; --qa-thresholds-json merges on top of cfg's thresholds;
+    # qa_gate=True from cfg turns QA fail=1 into exit code 2!
+    rc_code = cli.main([
+        'auto', str(tmp_path), '--model', 'iphone17pro',
+        '--config', str(cfg_path),
+        '--qa-thresholds-json', str(th_path),
+        '--jobs', '3',
+    ])
+    assert rc_code == 2
+    kw = captured[-1]
+    assert kw['jobs'] == 3
+    assert kw['lighting_profile'] == 'accepted-shadow-lift-v1'
+    assert kw['fail_fast_slots'] is True
+    rt = kw['runtime_config']
+    assert rt['lighting']['strength_scale'] == 0.9
+    assert rt['lighting']['warm_metal_mottle_filter_enabled'] is False
+    assert rt['post_qa']['render_boards'] is False
+    assert rt['post_qa']['thresholds'] == {'overexp_w242_fail_pct': 68.0, 'gy_hue_shift_fail_pct': 6.5}
+
+    # Explicit --no-qa-gate overrides cfg's gate_auto_exit=True -> returns 0!
+    rc_code2 = cli.main([
+        'auto', str(tmp_path), '--model', 'iphone17pro',
+        '--config', str(cfg_path),
+        '--no-qa-gate',
+    ])
+    assert rc_code2 == 0
+
+
+def test_cli_qa_applies_config_thresholds_strict_and_raw_wb_review(tmp_path, capsys):
+    # Create clean 6-face output + strongly blue-tinted raw lightbox photos
+    out_dir = tmp_path / 'out' / 'sku_wb'
+    raw_dir = tmp_path / 'raw' / 'sku_wb'
+    out_dir.mkdir(parents=True)
+    raw_dir.mkdir(parents=True)
+    sizes = {
+        'front': (500, 1040), 'back': (500, 1040),
+        'top': (800, 100), 'bottom': (800, 100),
+        'left': (100, 1600), 'right': (100, 1600),
+    }
+    for face, (w, h) in sizes.items():
+        Image.new('RGBA', (w, h), (190, 192, 195, 255)).save(out_dir / f'{face}.png')
+        # Ice-blue studio lightbox background (bg_chroma >> 10)
+        Image.new('RGB', (200, 200), (195, 215, 252)).save(raw_dir / f'{face}.jpg')
+
+    # Default (raw_wb_cast_review_chroma=None): PASS -> exit 0
+    assert cli.main([
+        'qa', str(tmp_path / 'out'), '--model', 'iphone17',
+        '--raw', str(tmp_path / 'raw'), '--qa-dir', str(tmp_path / 'qa1'), '--no-boards',
+    ]) == 0
+    res1 = json.loads(capsys.readouterr().out)
+    assert res1['summary']['pass'] == 1 and res1['summary']['review'] == 0
+
+    # With config enabling raw_wb_cast_review_chroma=8.0 + strict=True -> REVIEW -> exit 2!
+    cfg_path = tmp_path / 'qa_cfg.json'
+    cfg_path.write_text(json.dumps({
+        'post_qa': {
+            'render_boards': False,
+            'strict': True,
+            'thresholds': {'raw_wb_cast_review_chroma': 8.0},
+        }
+    }))
+    assert cli.main([
+        'qa', str(tmp_path / 'out'), '--model', 'iphone17',
+        '--raw', str(tmp_path / 'raw'), '--qa-dir', str(tmp_path / 'qa2'),
+        '--config', str(cfg_path),
+    ]) == 2
+    res2 = json.loads(capsys.readouterr().out)
+    assert res2['summary']['review'] == 1
+    assert res2['flagged_skus'][0]['codes'] == ['raw_lightbox_wb_cast']
+    assert res2['flagged_skus'][0]['attribution'] == 'upstream_reshoot'
+
+
+def test_runtime_config_controls_perspective_lighting_and_end_saturation(tmp_path):
+    # 1. Planar perspective disabled via config clones inputs unchanged
+    src_dir = tmp_path / 'geo'
+    src_dir.mkdir()
+    files = {}
+    geo_images = []
+    for face in ('front', 'back', 'left', 'right', 'top', 'bottom'):
+        p = src_dir / f'{face}.png'
+        Image.new('RGBA', (64, 128), (120, 120, 120, 255)).save(p)
+        files[face] = p
+        geo_images.append({'face': face, 'output_sha256': face_perspective.digest(p)})
+    with rc.use_config({'geometry': {'planar_perspective_enabled': False}}):
+        _, _, rep = face_perspective.prepare(files, {'images': geo_images}, tmp_path / 'persp')
+    assert rep['enabled'] is False
+    assert rep['faces']['front']['action'] == 'disabled_by_config'
+    assert rep['faces']['back']['action'] == 'disabled_by_config'
+
+    # 2. High-key darken toggle & cap + baseline lighting overrides
+    with rc.use_config({'lighting': {'high_key_neutral_darken_enabled': False}}):
+        assert shadow_lift_profile.high_key_target_offset_L(97.0, 0.98) == 0.0
+    with rc.use_config({'lighting': {'high_key_max_effective_darken_L': 1.5}}):
+        off_small = shadow_lift_profile.high_key_target_offset_L(98.0, 0.98)
+    with rc.use_config({'lighting': {'high_key_max_effective_darken_L': 4.0}}):
+        off_large = shadow_lift_profile.high_key_target_offset_L(98.0, 0.98)
+    assert off_large < off_small < 0.0
+
+    # Baseline job receives strength_scale, lightness_deadband, clipped_highlight_chroma flags
+    dummy_job = {
+        'color_mode': 'source_lightness',
+        'defaults': {'max_lab_shift': [35, 0, 0]},
+        'views': [{'name': 'right', 'domains': [{'name': 'main_surface', 'strength': [0.90, 0, 0]}]}],
+    }
+    with rc.use_config({
+        'lighting': {
+            'strength_scale': 0.8,
+            'lightness_deadband': [0.5, 1.5],
+            'clipped_highlight_chroma_enabled': False,
+            'rear_rim_spots_enabled': False,
+        }
+    }):
+        mod_job, info = shadow_lift_profile.apply(dummy_job, 'right', tmp_path, profile='baseline')
+    assert info['runtime_lighting_overrides'] is True
+    assert mod_job['views'][0]['domains'][0]['strength'][0] == pytest.approx(0.72, abs=1e-4)
+    assert mod_job['defaults']['lightness_deadband'] == [0.5, 1.5]
+    assert mod_job['views'][0]['clipped_highlight_chroma_enabled'] is False
+    assert mod_job['views'][0]['rear_rim_spots_enabled'] is False
+
+    # 3. Harmonize engine clipped_highlight_chroma min_chroma override
+    eng = engine('aluminum')
+    h, w = 80, 200
+    src = np.full((h, w, 4), [217, 107, 86, 255], dtype=np.uint8)
+    src[:, 120:170, :3] = [253, 170, 134]
+    s_lab = eng.rgb_to_lab(src[..., :3])
+    o_lab = s_lab.copy()
+    o_lab[:, 120:170, 0] -= 6.5
+    _, proof_hi = eng.restore_clipped_highlight_chroma(src, s_lab, o_lab, np.ones((h, w), bool), min_chroma=90.0)
+    assert proof_hi is None
+
+    # 4. Frame end saturation disabled when max_strength=0.0
+    p_top = tmp_path / 'top.png'
+    Image.new('RGBA', (80, 20), (220, 120, 80, 255)).save(p_top)
+    with rc.use_config({'seams': {'frame_end_saturation_max_strength': 0.0}}):
+        sel, sat_rep = frame_end_saturation.finish(
+            {'top': p_top}, tmp_path / 'sat_rec',
+            {'top': np.ones((20, 80), bool)}, {'top': []}, [], 4,
+        )
+    assert sel == {'top': p_top}
+    assert sat_rep['strength'] == 0.0
+    assert sat_rep['reason'] == 'disabled_by_config'

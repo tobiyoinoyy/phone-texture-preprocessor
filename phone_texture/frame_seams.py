@@ -110,11 +110,15 @@ def run(work, sku, model, output, records, *, model_sha256=None, terminal_source
     write(chains_path, dict(chains=chains))
     # Explicit paired UVs don't need a second mesh extraction at runtime.
     write(records/'scene.json', {})
+    from .runtime_config import get_active_config
+    seam_cfg = get_active_config()['seams']
+    max_p95 = float(seam_cfg['maximum_p95_deltaE76'])
+    end_color_enabled = bool(seam_cfg['frame_end_color_enabled'])
     job = dict(scene=str(records/'scene.json'), seam_chains=str(chains_path),
         views=views, output_dir=str(records/'matched-frames'), records_dir=str(records/'engine'),
         width_units=.20, sigma=4, guard_pixels=18, protection_feather=0,
         max_lab_shift=[25,15,15], minimum_joint_coverage=.98,
-        maximum_p95_deltaE76=2.0, sampling_refinements=3 if terminal_sources else 2,
+        maximum_p95_deltaE76=max_p95, sampling_refinements=3 if terminal_sources else 2,
         maximum_correction_step_deltaE76=3.0,
         # 2026-11-09: rounded rim ends can make a steep step; smooth along the
         # seam first, else apply with a hint up to 8 (user: effect issues hint).
@@ -126,8 +130,14 @@ def run(work, sku, model, output, records, *, model_sha256=None, terminal_source
     from .frame_end_color import finish as finish_end_color
     masks = {f: (np.array(Image.open(v['editable_mask'])) > 0)
                 & (np.array(Image.open(v['protected_mask']).convert('L')) == 0) for f,v in views.items()}
-    end_color = finish_end_color(records/'matched-frames', output, records/'end-color', masks, chains,
-                                 sigma=job['sigma'], width_units=job['width_units'])
+    if end_color_enabled:
+        end_color = finish_end_color(records/'matched-frames', output, records/'end-color', masks, chains,
+                                     sigma=job['sigma'], width_units=job['width_units'])
+    else:
+        output.mkdir(parents=True, exist_ok=True)
+        for face in views:
+            shutil.copy2(records/'matched-frames'/(face+'.png'), output/(face+'.png'))
+        end_color = dict(status='disabled_by_config', seams=report.get('seams', []))
     if end_color['status'] == 'applied':
         report['initial_seams'] = report['seams']
         report['seams'] = end_color['seams']
@@ -257,6 +267,10 @@ def run_partial(work, sku, model, output, records, selected_files, eligible_face
     matched_dir = records / 'matched-frames'
     matched_dir.mkdir(parents=True)
     report = dict(seams=[], continuity_resolution=None)
+    from .runtime_config import get_active_config
+    seam_cfg = get_active_config()['seams']
+    max_p95 = float(seam_cfg['maximum_p95_deltaE76'])
+    end_color_enabled = bool(seam_cfg['frame_end_color_enabled'])
     matched_chains = []
     matched_faces = set()
     if active_chains:
@@ -269,7 +283,7 @@ def run_partial(work, sku, model, output, records, selected_files, eligible_face
             output_dir=str(matched_dir), records_dir=str(records / 'engine'),
             width_units=.20, sigma=4, guard_pixels=18, protection_feather=0,
             max_lab_shift=[25, 15, 15], minimum_joint_coverage=.98,
-            maximum_p95_deltaE76=2.0, sampling_refinements=3 if terminal_sources else 2,
+            maximum_p95_deltaE76=max_p95, sampling_refinements=3 if terminal_sources else 2,
             maximum_correction_step_deltaE76=3.0,
             continuity_retry_sigmas=[2, 4, 6, 8], continuity_warning_limit_deltaE76=8.0)
         write(records / 'job.json', job)
@@ -290,8 +304,14 @@ def run_partial(work, sku, model, output, records, selected_files, eligible_face
     masks = {f: (np.array(Image.open(v['editable_mask'])) > 0)
                 & (np.array(Image.open(v['protected_mask']).convert('L')) == 0)
              for f, v in views.items()}
-    end_color = finish_end_color(matched_dir, output, records / 'end-color', masks, matched_chains,
-                                 sigma=4, width_units=.20, partial=True)
+    if end_color_enabled:
+        end_color = finish_end_color(matched_dir, output, records / 'end-color', masks, matched_chains,
+                                     sigma=4, width_units=.20, partial=True)
+    else:
+        output.mkdir(parents=True, exist_ok=True)
+        for face in resolved_faces:
+            shutil.copy2(matched_dir / (face + '.png'), output / (face + '.png'))
+        end_color = dict(status='disabled_by_config', seams=report.get('seams', []))
     if end_color['status'] == 'applied':
         if matched_chains:
             report['initial_seams'] = report.get('seams', [])

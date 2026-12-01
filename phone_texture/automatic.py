@@ -48,10 +48,13 @@ def _close_worker_normalizer():
 atexit.register(_close_worker_normalizer)
 
 
-def initialize_worker(inference_slots):
+def initialize_worker(inference_slots, runtime_cfg=None):
     global _INFERENCE_SLOTS,_IN_WORKER_POOL
     _INFERENCE_SLOTS=inference_slots
     _IN_WORKER_POOL=True
+    if runtime_cfg is not None:
+        from .runtime_config import set_active_config
+        set_active_config(runtime_cfg)
 
 
 @contextlib.contextmanager
@@ -252,10 +255,13 @@ def _run_geometry_phase(task):
                         progress('geometry',face,len(geometry['images']))
                         item=inputs[face];raw=ImageOps.exif_transpose(Image.open(item['snapshot'])).convert('RGB')
                         # Narrow front rims need more model pixels than the ordinary
-                        # 1024 cap. Every SKU uses the same 1536 front setting; it is
-                        # not a stored per-case fix. A shared batch semaphore bounds
-                        # simultaneous model calls, including allocator cleanup.
-                        norm.backend.max_inference_side=1536 if face=='front' else 1024
+                        # 1024 cap. Both limits are configurable via runtime_config.geometry.
+                        from .runtime_config import get_active_config
+                        geo_cfg = get_active_config()['geometry']
+                        norm.backend.max_inference_side = (
+                            int(geo_cfg['birefnet_front_max_side']) if face == 'front'
+                            else int(geo_cfg['birefnet_other_max_side'])
+                        )
                         with (_INFERENCE_SLOTS if _INFERENCE_SLOTS is not None else contextlib.nullcontext()):
                             matte,info=norm.normalize(raw)
                         stages={}
@@ -266,14 +272,19 @@ def _run_geometry_phase(task):
                         pre_trim_image=None;analysis_stage='geometry'
                         try:
                             if face in pipeline.FRAMES:
-                                image,evidence=frame_geometry(matte,face,capture,source_image=raw,model=model)
+                                image,evidence=frame_geometry(
+                                    matte,face,capture,source_image=raw,model=model,
+                                    separate_support_edge=bool(geo_cfg['separate_support_edge']))
                             else:
                                 if protection_policy=='none':
                                     paper,paper_info=paper_mask(matte,face,resolve_end=False)
                                     image,evidence=plate_geometry(matte,face,paper,capture,source_image=raw,reconstruct_paper_tail=False,prefer_front_closure=face=='front')
                                 else:
                                     paper,paper_info=paper_mask(matte,face)
-                                    image,evidence=plate_geometry(matte,face,paper,capture,source_image=raw,prefer_front_closure=face=='front')
+                                    image,evidence=plate_geometry(
+                                        matte,face,paper,capture,source_image=raw,
+                                        reconstruct_paper_tail=bool(geo_cfg['reconstruct_paper_tail']),
+                                        prefer_front_closure=face=='front')
                                 evidence['source_paper_proposal']=paper_info
                             pre_trim_image=image
                             if protection_policy=='none':
@@ -589,8 +600,11 @@ def export_complete_candidates(attempts,work,output):
 def run(source,work=None,output=None,*,jobs=1,device='auto',skus=None,single_name='SKU_01',cpu_threads=1,
         inference_slots=None,experimental_concurrency=False,model=None,protection_policy='sticker_only',review_fallback='fail',lighting_profile='accepted-shadow-lift-v2',resume_geometry_from=None,bottom_alignment='appearance',source_body_reference_review=False,
         saved_review_manifest=None,saved_review_manifest_sha256=None,require_geometry_resume=False,
-        side_candidate_review=False,debug_evidence=False,verify_slot_consistency=True,fail_fast_slots=False,post_qa=True):
+        side_candidate_review=False,debug_evidence=False,verify_slot_consistency=True,fail_fast_slots=False,post_qa=True,runtime_config=None):
     from .frame_seams import profile
+    from .runtime_config import diff_from_defaults, load_config, use_config
+    rt_cfg = load_config(runtime_config)
+    rt_overrides = diff_from_defaults(rt_cfg)
     if type(post_qa) is not bool:raise ValueError('post_qa must be an explicit bool')
     if type(verify_slot_consistency) is not bool:raise ValueError('verify_slot_consistency must be an explicit bool')
     if type(fail_fast_slots) is not bool:raise ValueError('fail_fast_slots must be an explicit bool')
@@ -675,7 +689,12 @@ def run(source,work=None,output=None,*,jobs=1,device='auto',skus=None,single_nam
         input=str(source),output=str(output),jobs=jobs,cpu_threads_per_worker=cpu_threads,
         skus=names,slot_blocked_skus=[r['sku'] for r in slot_blocked_rows],historical_masks_guides_landmarks_or_reviews_reused=bool(saved_review_descriptors),runtime_agent_required=False,manual_annotations_required=False,
         segmentation_model='ZhengPeng7/BiRefNet_dynamic',alignment_basis='back_image',
-        segmentation_max_side_by_face={f:1536 if f=='front' else 1024 for f in pipeline.FACES},
+        segmentation_max_side_by_face={
+            f: int(rt_cfg['geometry']['birefnet_front_max_side']) if f == 'front'
+            else int(rt_cfg['geometry']['birefnet_other_max_side'])
+            for f in pipeline.FACES
+        },
+        runtime_config_overrides=rt_overrides,
         maximum_simultaneous_segmentation_calls=slots,experimental_concurrency=experimental_concurrency,
         final_visual_review_included_in_processing_time=False,model_uv_verified=False,
         frame_seam_model=model,frame_seam_model_sha256=model_data['model_sha256'])
@@ -708,61 +727,62 @@ def run(source,work=None,output=None,*,jobs=1,device='auto',skus=None,single_nam
         record_done(blocked_row)
     context=multiprocessing.get_context('spawn')
     use_two_stage=(jobs>1 and len(valid_names)>1 and resume_root is None and not saved_review_descriptors)
-    if not tasks:
-        pass
-    elif use_two_stage:
-        # Decouple GPU/MPS BiRefNet workers (warm model, released as soon as
-        # segmentation completes) from pure-CPU downstream lighting/seam workers.
-        seg_workers=min(slots,len(names))
-        cpu_workers=min(jobs,len(names))
-        seg_pool=concurrent.futures.ProcessPoolExecutor(max_workers=seg_workers,mp_context=context,
-            initializer=initialize_worker,initargs=(context.Semaphore(slots),))
-        cpu_pool=concurrent.futures.ProcessPoolExecutor(max_workers=cpu_workers,mp_context=context,
-            initializer=initialize_worker,initargs=(None,))
-        seg_closed=False
-        try:
-            seg_futures={seg_pool.submit(geometry_worker,t):t for t in tasks}
-            cpu_futures={}
-            while seg_futures or cpu_futures:
-                done,_=concurrent.futures.wait(
-                    set(seg_futures)|set(cpu_futures),
-                    return_when=concurrent.futures.FIRST_COMPLETED)
-                for fut in done:
-                    if fut in seg_futures:
-                        task=seg_futures.pop(fut)
-                        try:
-                            geo_state,early=fut.result()
-                        except Exception as exc:
-                            record_done(dict(sku=task[0],status='failed',six_faces_processed=False,error=str(exc)))
-                        else:
-                            if early is not None:
-                                record_done(early)
+    with use_config(rt_cfg):
+        if not tasks:
+            pass
+        elif use_two_stage:
+            # Decouple GPU/MPS BiRefNet workers (warm model, released as soon as
+            # segmentation completes) from pure-CPU downstream lighting/seam workers.
+            seg_workers=min(slots,len(names))
+            cpu_workers=min(jobs,len(names))
+            seg_pool=concurrent.futures.ProcessPoolExecutor(max_workers=seg_workers,mp_context=context,
+                initializer=initialize_worker,initargs=(context.Semaphore(slots), rt_cfg))
+            cpu_pool=concurrent.futures.ProcessPoolExecutor(max_workers=cpu_workers,mp_context=context,
+                initializer=initialize_worker,initargs=(None, rt_cfg))
+            seg_closed=False
+            try:
+                seg_futures={seg_pool.submit(geometry_worker,t):t for t in tasks}
+                cpu_futures={}
+                while seg_futures or cpu_futures:
+                    done,_=concurrent.futures.wait(
+                        set(seg_futures)|set(cpu_futures),
+                        return_when=concurrent.futures.FIRST_COMPLETED)
+                    for fut in done:
+                        if fut in seg_futures:
+                            task=seg_futures.pop(fut)
+                            try:
+                                geo_state,early=fut.result()
+                            except Exception as exc:
+                                record_done(dict(sku=task[0],status='failed',six_faces_processed=False,error=str(exc)))
                             else:
-                                cpu_futures[cpu_pool.submit(downstream_worker,task,geo_state)]=task[0]
-                    else:
-                        sku_name=cpu_futures.pop(fut)
-                        try:
-                            row=fut.result()
-                        except Exception as exc:
-                            row=dict(sku=sku_name,status='failed',six_faces_processed=False,error=str(exc))
-                        record_done(row)
-                if not seg_futures and not seg_closed:
-                    seg_pool.shutdown(wait=False)
-                    seg_closed=True
-        finally:
-            if not seg_closed:
-                seg_pool.shutdown(wait=True)
-            else:
-                seg_pool.shutdown(wait=True)
-            cpu_pool.shutdown(wait=True)
-    else:
-        with concurrent.futures.ProcessPoolExecutor(max_workers=jobs,mp_context=context,
-                initializer=initialize_worker,initargs=(context.Semaphore(slots),)) as pool:
-            futures={pool.submit(worker,t):t[0] for t in tasks}
-            for future in concurrent.futures.as_completed(futures):
-                try:row=future.result()
-                except Exception as exc:row=dict(sku=futures[future],status='failed',six_faces_processed=False,error=str(exc))
-                record_done(row)
+                                if early is not None:
+                                    record_done(early)
+                                else:
+                                    cpu_futures[cpu_pool.submit(downstream_worker,task,geo_state)]=task[0]
+                        else:
+                            sku_name=cpu_futures.pop(fut)
+                            try:
+                                row=fut.result()
+                            except Exception as exc:
+                                row=dict(sku=sku_name,status='failed',six_faces_processed=False,error=str(exc))
+                            record_done(row)
+                    if not seg_futures and not seg_closed:
+                        seg_pool.shutdown(wait=False)
+                        seg_closed=True
+            finally:
+                if not seg_closed:
+                    seg_pool.shutdown(wait=True)
+                else:
+                    seg_pool.shutdown(wait=True)
+                cpu_pool.shutdown(wait=True)
+        else:
+            with concurrent.futures.ProcessPoolExecutor(max_workers=jobs,mp_context=context,
+                    initializer=initialize_worker,initargs=(context.Semaphore(slots), rt_cfg)) as pool:
+                futures={pool.submit(worker,t):t[0] for t in tasks}
+                for future in concurrent.futures.as_completed(futures):
+                    try:row=future.result()
+                    except Exception as exc:row=dict(sku=futures[future],status='failed',six_faces_processed=False,error=str(exc))
+                    record_done(row)
     result.sort(key=lambda r:r['sku']);completed=sum(r.get('six_faces_processed',False) for r in result)
     generated=sum(r.get('six_faces_generated',r.get('six_faces_processed',False)) for r in result)
     report=dict(protocol=protocol,attempts=result,processed=completed,generated=generated,source_preserved_candidates=sum(r.get('status')=='source_preserved_needs_review' for r in result),effect_warning_candidates=sum(r.get('status')=='full_stages_effect_warning_needs_review' for r in result),slot_blocked_skus=[r['sku'] for r in slot_blocked_rows],total=total_skus,
@@ -785,10 +805,17 @@ def run(source,work=None,output=None,*,jobs=1,device='auto',skus=None,single_nam
     if post_qa:
         from .post_qa import assess_batch as run_post_qa
         qa_dir = work/'qa'
+        pq_cfg = rt_cfg['post_qa']
         qa_report = run_post_qa(
             output, model=model, raw_root=source, report_path=work/'report.json',
-            qa_dir=qa_dir, skus=names, render_boards=True,
+            qa_dir=qa_dir, skus=names,
+            render_boards=bool(pq_cfg['render_boards']),
+            thresholds=pq_cfg['thresholds'] or None,
         )
         report.update(qa_summary=qa_report['summary'], qa_report=str(qa_dir/'qa-report.json'))
+        if pq_cfg['gate_auto_exit']:
+            _, exit_category, warning_flag = auto_exit_semantics(
+                report, qa_gate=True, qa_strict=bool(pq_cfg['strict']))
+            report.update(exit_category=exit_category, warning_flag=warning_flag)
         write(work/'report.json', report)
     return report

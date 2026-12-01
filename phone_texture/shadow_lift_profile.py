@@ -96,12 +96,22 @@ def high_key_neutral_metal_gate(lab, fit_mask):
     )
 
 
-def high_key_target_offset_L(ref_L, strength_L):
-    """Compute gentle -0..-3.2 L* target offset for high-key neutral white/silver."""
+def high_key_target_offset_L(ref_L, strength_L, *, max_effective_darken_L=None):
+    """Compute gentle -0..-max_effective_darken_L L* target offset for high-key neutral white/silver."""
+    if max_effective_darken_L is None:
+        from .runtime_config import get_active_config
+        lcfg = get_active_config()['lighting']
+        if not lcfg['high_key_neutral_darken_enabled']:
+            return 0.0
+        max_darken = float(lcfg['high_key_max_effective_darken_L'])
+    else:
+        max_darken = float(max_effective_darken_L)
+    if max_darken <= 0.0:
+        return 0.0
     t = float(np.clip((float(ref_L) - HIGH_KEY_RAMP_START_L) / HIGH_KEY_RAMP_SPAN_L, 0.0, 1.0))
     if t <= 0.0:
         return 0.0
-    effective_delta = -HIGH_KEY_MAX_EFFECTIVE_DARKEN_L * t
+    effective_delta = -max_darken * t
     return round(float(np.clip(effective_delta / max(0.5, float(strength_L)), -4.8, 0.0)), 4)
 
 
@@ -120,9 +130,11 @@ def reference(a, domain, engine, *, lab=None, face=None):
     med_L = None
     if domain.get('name') == 'main_surface' and mask.any():
         if face in ('top', 'bottom', 'left', 'right'):
-            high_key_info = high_key_neutral_metal_gate(lab, mask)
-            if high_key_info is not None:
-                percentile = HIGH_KEY_ANCHOR_PERCENTILE
+            from .runtime_config import get_active_config
+            if get_active_config()['lighting']['high_key_neutral_darken_enabled']:
+                high_key_info = high_key_neutral_metal_gate(lab, mask)
+                if high_key_info is not None:
+                    percentile = HIGH_KEY_ANCHOR_PERCENTILE
         chroma = np.hypot(lab[..., 1], lab[..., 2])
         med_chroma = float(np.median(chroma[mask]))
         if med_chroma >= 15.0:
@@ -162,11 +174,47 @@ def reference(a, domain, engine, *, lab=None, face=None):
     raise ValueError('No complete opaque reference patch '+domain['name'])
 
 
+def _apply_runtime_lighting_overrides(result, view, lcfg):
+    """Apply active runtime_config lighting knobs to a proposed job dict."""
+    scale = float(lcfg['strength_scale'])
+    if abs(scale - 1.0) > 1e-6:
+        for domain in view.get('domains', ()):
+            if 'strength' in domain and domain['strength']:
+                s = list(domain['strength'])
+                s[0] = round(float(np.clip(float(s[0]) * scale, 0.0, 1.0)), 4)
+                domain['strength'] = s
+    db = lcfg['lightness_deadband']
+    if db and float(db[1]) > 0.0:
+        result.setdefault('defaults', {})['lightness_deadband'] = [float(db[0]), float(db[1])]
+    if not lcfg['clipped_highlight_chroma_enabled']:
+        view['clipped_highlight_chroma_enabled'] = False
+    if abs(float(lcfg['clipped_highlight_chroma_min_C']) - 24.0) > 1e-6:
+        view['clipped_highlight_chroma_min_C'] = float(lcfg['clipped_highlight_chroma_min_C'])
+    if not lcfg['flash_lip_enabled']:
+        view['flash_lip_enabled'] = False
+    if not lcfg['rear_rim_spots_enabled']:
+        view['rear_rim_spots_enabled'] = False
+
+
 def apply(job, face, folder, profile=NAME):
+    from .runtime_config import get_active_config
+    lcfg = get_active_config()['lighting']
     if profile not in PROFILES:
         raise ValueError('Unknown lighting profile')
     if profile == 'baseline':
-        return job, dict(profile=profile)
+        has_override = (
+            abs(float(lcfg['strength_scale']) - 1.0) > 1e-6
+            or float(lcfg['lightness_deadband'][1]) > 0.0
+            or not lcfg['clipped_highlight_chroma_enabled']
+            or abs(float(lcfg['clipped_highlight_chroma_min_C']) - 24.0) > 1e-6
+            or not lcfg['flash_lip_enabled']
+            or not lcfg['rear_rim_spots_enabled']
+        )
+        if not has_override:
+            return job, dict(profile=profile)
+        result = copy.deepcopy(job)
+        _apply_runtime_lighting_overrides(result, result['views'][0], lcfg)
+        return result, dict(profile=profile, runtime_lighting_overrides=True)
     from .lighting import engine
     render = engine('aluminum')
     result = copy.deepcopy(job)
@@ -284,19 +332,22 @@ def apply(job, face, folder, profile=NAME):
         from .rear_shadow import InsufficientRearShadowEvidence, prepare
         camera=next((d for d in view['domains'] if d['name']=='camera_surround'),None)
         if camera is not None:
-            view['camera_metal_layout'] = 'triple'
-            material=np.array(Image.open(camera['mask']).convert('L'))>0
-            try:
-                plan=prepare(a,material,view['source_sha256'],render.digest(camera['mask']))
-            except InsufficientRearShadowEvidence as exc:
-                notice=dict(status='source_evidence_unavailable', reason=str(exc))
-                view['rear_shadow_notice']=notice
-                changes.append(dict(rear_shadow_notice=notice))
-            else:
-                view['rear_shadow_correction']=dict(plan,material_mask=camera['mask'])
-                changes.append(dict(rear_shadow_correction=plan))
+            if lcfg['camera_metal_enabled']:
+                view['camera_metal_layout'] = 'triple'
+            if lcfg['rear_shadow_correction_enabled']:
+                material=np.array(Image.open(camera['mask']).convert('L'))>0
+                try:
+                    plan=prepare(a,material,view['source_sha256'],render.digest(camera['mask']))
+                except InsufficientRearShadowEvidence as exc:
+                    notice=dict(status='source_evidence_unavailable', reason=str(exc))
+                    view['rear_shadow_notice']=notice
+                    changes.append(dict(rear_shadow_notice=notice))
+                else:
+                    view['rear_shadow_correction']=dict(plan,material_mask=camera['mask'])
+                    changes.append(dict(rear_shadow_correction=plan))
         else:
             view['camera_metal_notice'] = '本张背图缺少独立可编辑的凸台金属区域'
+    _apply_runtime_lighting_overrides(result, view, lcfg)
     view['reference_boxes'] = view['domains'][0]['reference_boxes']
     result['lighting_profile'] = profile
     return result, dict(profile=profile,

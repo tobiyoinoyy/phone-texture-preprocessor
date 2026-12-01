@@ -66,22 +66,31 @@ def enhance(rgba, mask, ends, strength):
 
 def finish(baseline, records, masks, decisions, chains, sigma):
     from .iphone17_model_finish import _current_seam_readings
+    from .runtime_config import get_active_config
 
+    seam_cfg = get_active_config()['seams']
+    max_strength = float(seam_cfg['frame_end_saturation_max_strength'])
+    max_p95 = float(seam_cfg['maximum_p95_deltaE76'])
     records = Path(records)
     records.mkdir()
+    if max_strength <= 0.0:
+        return baseline, dict(profile='A1.5', strength=0., changed=[], reason='disabled_by_config')
     originals = {f: np.array(Image.open(path).convert('RGBA')) for f, path in baseline.items()}
     if not chains:
         selected = dict(baseline)
         changed = []
         for face, source in originals.items():
-            result = enhance(source, masks[face], decisions[face], .12)
+            result = enhance(source, masks[face], decisions[face], max_strength)
             if not np.array_equal(result, source):
                 path = records / (face + '.png')
                 Image.fromarray(result).save(path)
                 selected[face] = path
                 changed.append(face)
-        return selected, dict(profile='A1.5', strength=.12 if changed else 0., changed=changed, seams=[])
-    for strength in (.12, .10, .08, .06, .04, .02):
+        return selected, dict(profile='A1.5', strength=max_strength if changed else 0., changed=changed, seams=[])
+    ladder = tuple(s for s in (.12, .10, .08, .06, .04, .02) if s <= max_strength + 1e-9)
+    if not ladder:
+        ladder = (max_strength,)
+    for strength in ladder:
         selected = dict(baseline)
         changed = []
         for face, source in originals.items():
@@ -97,6 +106,6 @@ def finish(baseline, records, masks, decisions, chains, sigma):
             checks = _current_seam_readings(selected, chains, masks, sigma)
         except ValueError as error:
             return baseline, dict(profile='A1.5', strength=0., changed=[], reason=str(error))
-        if len(checks) == len(chains) and all(c['after_p95_deltaE76'] <= 2. for c in checks):
+        if len(checks) == len(chains) and all(c['after_p95_deltaE76'] <= max_p95 for c in checks):
             return selected, dict(profile='A1.5', strength=strength, changed=changed, seams=checks)
     return baseline, dict(profile='A1.5', strength=0., changed=[], reason='four_corner_colour_limit')

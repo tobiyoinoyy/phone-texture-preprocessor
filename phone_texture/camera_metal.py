@@ -531,8 +531,10 @@ def apply(source, source_lab, output_lab, allowed, plan, plateau=None, *, exteri
             lab, flat, flash, distance, angle, np.ones(shape)
         )
     # Separate medium-scale dark mottling from fine grain on warm, saturated metal.
+    from .runtime_config import get_active_config
+    warm_mottle_enabled = bool(get_active_config()['lighting']['warm_metal_mottle_filter_enabled'])
     report["warm_metal_pixels"] = 0
-    if flat.sum() > 500:
+    if warm_mottle_enabled and flat.sum() > 500:
         colour = np.median(raw[flat], axis=0)
         if colour[1] > 12 and colour[2] > 18:
             light = lab[..., 0]

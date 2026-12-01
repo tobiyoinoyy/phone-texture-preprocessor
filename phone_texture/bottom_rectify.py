@@ -440,8 +440,11 @@ def render(a,mapx,mapy,active):
     return out
 
 
-def rectify(a,model):
-    mx,my,active,proof,before=plan(a,model)
+def rectify(a,model,*,allow_local_contrast=None):
+    if allow_local_contrast is None:
+        from .runtime_config import get_active_config
+        allow_local_contrast = bool(get_active_config()['geometry']['bottom_allow_local_contrast'])
+    mx,my,active,proof,before=plan(a,model,allow_local_contrast=allow_local_contrast)
     if abs(before['port'][0]-proof['nominal_port_target_x'])<=2.5*a.shape[1]/1030:
         # Passing measurement gates does not justify editing an already centred
         # image merely to make a small reported residual look smaller.

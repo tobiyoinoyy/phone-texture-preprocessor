@@ -1,0 +1,599 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://phone-texture-preprocessor.local/schemas/phone-texture-config/v1.json",
+  "title": "Phone Texture Preprocessor Runtime Configuration",
+  "description": "Unified backend-configurable gates, weights, and Post-QA thresholds (phone-texture-config/v1).",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "type": "string",
+      "const": "phone-texture-config/v1",
+      "default": "phone-texture-config/v1"
+    },
+    "pipeline": {
+      "type": "object",
+      "description": "Top-level workflow gates, fallback policy, and concurrency settings.",
+      "additionalProperties": false,
+      "properties": {
+        "verify_slot_consistency": {
+          "type": "boolean",
+          "default": true,
+          "description": "Pre-flight 6-face slot/orientation consistency gate."
+        },
+        "fail_fast_slots": {
+          "type": "boolean",
+          "default": false,
+          "description": "Abort entire batch on first slot mismatch (false isolates bad SKUs only)."
+        },
+        "review_fallback": {
+          "type": "string",
+          "enum": [
+            "preserve-source",
+            "fail"
+          ],
+          "default": "preserve-source",
+          "description": "Fallback behavior when optional stage checks block."
+        },
+        "lighting_profile": {
+          "type": "string",
+          "enum": [
+            "baseline",
+            "accepted-shadow-lift-v1",
+            "accepted-shadow-lift-v2"
+          ],
+          "default": "accepted-shadow-lift-v2",
+          "description": "Illumination harmonization profile."
+        },
+        "protection_policy": {
+          "type": "string",
+          "enum": [
+            "none",
+            "sticker_only"
+          ],
+          "default": "none",
+          "description": "Hard per-pixel sticker protection policy."
+        },
+        "bottom_alignment": {
+          "type": "string",
+          "enum": [
+            "appearance",
+            "off"
+          ],
+          "default": "appearance",
+          "description": "Non-blocking bottom port/hole registration toggle."
+        },
+        "post_qa": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run independent 5-dimension pixel Post-QA after generation."
+        },
+        "debug_evidence": {
+          "type": "boolean",
+          "default": false,
+          "description": "Export zoomed diagnostic evidence PNGs."
+        },
+        "device": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "cpu",
+            "mps",
+            "cuda"
+          ],
+          "default": "auto",
+          "description": "BiRefNet inference compute device."
+        },
+        "jobs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10,
+          "default": 1,
+          "description": "Parallel SKU worker count (5-10 requires --experimental-concurrency)."
+        },
+        "cpu_threads": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8,
+          "default": 1,
+          "description": "PyTorch intra-op CPU threads per worker."
+        },
+        "inference_slots": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 4,
+          "default": null,
+          "description": "Max simultaneous BiRefNet forward passes."
+        },
+        "iphone17_continue_review": {
+          "type": "boolean",
+          "default": true,
+          "description": "Allow standard iPhone 17 batch to salvage degraded review candidates on strict failure."
+        }
+      }
+    },
+    "geometry": {
+      "type": "object",
+      "description": "Segmentation resolution, planar perspective, and stand/paper boundary options.",
+      "additionalProperties": false,
+      "properties": {
+        "birefnet_front_max_side": {
+          "type": "integer",
+          "minimum": 512,
+          "maximum": 2048,
+          "multipleOf": 32,
+          "default": 1536,
+          "description": "BiRefNet max inference side for front face."
+        },
+        "birefnet_other_max_side": {
+          "type": "integer",
+          "minimum": 512,
+          "maximum": 2048,
+          "multipleOf": 32,
+          "default": 1024,
+          "description": "BiRefNet max inference side for back and four frame faces."
+        },
+        "planar_perspective_enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable non-blocking planar trapezoid rectification on front/back."
+        },
+        "planar_perspective_min_taper_px": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 12.0,
+          "default": 3.0,
+          "description": "Noise deadband below which planar perspective warp is skipped."
+        },
+        "separate_support_edge": {
+          "type": "boolean",
+          "default": true,
+          "description": "Drop 1px outward lower stand-contact margin on left/right frames when RGB/alpha agree."
+        },
+        "reconstruct_paper_tail": {
+          "type": "boolean",
+          "default": true,
+          "description": "Preserve hanging QC sticker tail below back edge under sticker_only policy."
+        },
+        "bottom_allow_local_contrast": {
+          "type": "boolean",
+          "default": true,
+          "description": "Allow dark-chassis local-contrast retry during bottom port/hole alignment."
+        }
+      }
+    },
+    "lighting": {
+      "type": "object",
+      "description": "Illumination strength scaling, deadband, high-key white handling, and sub-pass toggles.",
+      "additionalProperties": false,
+      "properties": {
+        "strength_scale": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 1.15,
+          "default": 1.0,
+          "description": "Global multiplier on aluminum lightness harmonization strength[0] (clamped to [0, 1])."
+        },
+        "lightness_deadband": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0.0,
+            "maximum": 10.0
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "default": [
+            0.0,
+            0.0
+          ],
+          "description": "Smoothstep [start, end] L* deadband suppressing micro-edits on already well-lit pixels."
+        },
+        "high_key_neutral_darken_enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable OPT-08 gentle target darkening on overexposed white/silver frames."
+        },
+        "high_key_max_effective_darken_L": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 4.8,
+          "default": 3.2,
+          "description": "Max effective L* darkening for high-key neutral frames."
+        },
+        "clipped_highlight_chroma_enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable ALG-01 v2 chroma recovery on darkened R-clipped chromatic highlights."
+        },
+        "clipped_highlight_chroma_min_C": {
+          "type": "number",
+          "minimum": 15.0,
+          "maximum": 45.0,
+          "default": 24.0,
+          "description": "Minimum unclipped body chroma required to activate ALG-01 v2 recovery."
+        },
+        "rear_shadow_correction_enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable V2 rear camera-plateau shadow correction pass."
+        },
+        "camera_metal_enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable V2 triple-camera metal surround and lens ring harmonization."
+        },
+        "flash_lip_enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable V2 flash bezel lip brightness recovery on triple-camera backs."
+        },
+        "rear_rim_spots_enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable upper rear aluminum rim spot equalization."
+        },
+        "warm_metal_mottle_filter_enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable medium-scale dark mottle & fine grain smoothing on warm saturated rear plateaus."
+        }
+      }
+    },
+    "seams": {
+      "type": "object",
+      "description": "Four-corner UV seam matching tolerances and end-cap refinement switches.",
+      "additionalProperties": false,
+      "properties": {
+        "frame_end_color_enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable post-seam broad frame end-cap color/lightness refinement."
+        },
+        "frame_end_saturation_max_strength": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 0.12,
+          "default": 0.12,
+          "description": "Upper strength cap for A1.5 chromatic end-cap saturation boost (0 disables)."
+        },
+        "maximum_p95_deltaE76": {
+          "type": "number",
+          "minimum": 1.0,
+          "maximum": 5.0,
+          "default": 2.0,
+          "description": "Maximum p95 ΔE76 residual allowed across 4-corner frame UV seams."
+        }
+      }
+    },
+    "post_qa": {
+      "type": "object",
+      "description": "Independent Post-QA gate semantics, board rendering, and threshold overrides.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable automated Post-QA pass."
+        },
+        "render_boards": {
+          "type": "boolean",
+          "default": true,
+          "description": "Render PNG diagnostic boards for REVIEW/FAIL SKUs."
+        },
+        "strict": {
+          "type": "boolean",
+          "default": false,
+          "description": "Treat REVIEW findings as gate failure (exit code 2)."
+        },
+        "gate_auto_exit": {
+          "type": "boolean",
+          "default": false,
+          "description": "Make `phone-texture auto` exit with code 2 when Post-QA flags FAIL (or REVIEW if strict)."
+        },
+        "thresholds": {
+          "type": "object",
+          "description": "Override any subset of post_qa.DEFAULT_THRESHOLDS.",
+          "additionalProperties": false,
+          "properties": {
+            "plate_aspect_fail_min": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 0.43
+            },
+            "plate_aspect_fail_max": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 0.56
+            },
+            "cap_aspect_fail_min": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 6.6
+            },
+            "cap_aspect_fail_max": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 10.5
+            },
+            "side_aspect_fail_min": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 13.0
+            },
+            "side_aspect_fail_max": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 22.0
+            },
+            "hole_inset_fail_px": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100000,
+              "default": 40
+            },
+            "hole_total_fail_px": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100000,
+              "default": 150
+            },
+            "plate_bot_prot_fail_px": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 11.0
+            },
+            "plate_wedge_fail_pct": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 12.0
+            },
+            "plate_slope_fail_px": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 18.0
+            },
+            "frame_lip_fail_px": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 3.8
+            },
+            "frame_notch_fail_px": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 12.0
+            },
+            "endcap_chromatic_min_C": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 12.0
+            },
+            "endcap_dark_fail_L": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 24.0
+            },
+            "endcap_dark_silver_tip_max_L": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 62.0
+            },
+            "endcap_dark_chroma_fail_L": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 17.5
+            },
+            "endcap_dark_chroma_fail_C": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 11.5
+            },
+            "endcap_dark_desat_fail_L": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 10.5
+            },
+            "endcap_dark_desat_fail_C": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 15.0
+            },
+            "endcap_charcoal_tip_max_L": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 20.0
+            },
+            "endcap_charcoal_fail_L": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 14.0
+            },
+            "endcap_charcoal_fail_C": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 7.0
+            },
+            "endcap_bright_fail_L": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 15.0
+            },
+            "overexp_w242_fail_pct": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 62.0
+            },
+            "overexp_w250_fail_pct": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 22.0
+            },
+            "back_shadow_pro_fail_L": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 6.5
+            },
+            "back_rim_shadow_fail_L": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 19.0
+            },
+            "back_shadow_std_fail_L": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 16.0
+            },
+            "lens_core_fail_L": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 28.0
+            },
+            "lens_spread_fail_L": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 12.0
+            },
+            "ccb_contrast_fail_L": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 6.0
+            },
+            "clip_hue_min_C": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 18.0
+            },
+            "clip_hue_fail_pct": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 2.8
+            },
+            "clip_da_p05_fail": {
+              "type": "number",
+              "minimum": -80.0,
+              "maximum": 0.0,
+              "default": -11.0
+            },
+            "gy_hue_shift_min_a": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 18.0
+            },
+            "gy_hue_shift_fail_pct": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 8.0
+            },
+            "gy_da_p05_fail": {
+              "type": "number",
+              "minimum": -80.0,
+              "maximum": 0.0,
+              "default": -14.0
+            },
+            "cross_frame_fail_dL": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 22.0
+            },
+            "cross_frame_fail_dE_ab": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 18.0
+            },
+            "raw_oxidized_dE_ab_exempt": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 500.0,
+              "default": 8.0
+            },
+            "raw_wb_cast_review_chroma": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 1.0,
+              "maximum": 50.0,
+              "default": null,
+              "description": "Optional raw lightbox background chroma threshold to emit a REVIEW raw_lightbox_wb_cast finding (null disables)."
+            },
+            "side_lag_min_batch_skus": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 100000,
+              "default": 5
+            },
+            "side_lag_max_lag_permille": {
+              "type": "integer",
+              "minimum": 5,
+              "maximum": 100000,
+              "default": 45
+            },
+            "side_lag_pro_fail": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100000,
+              "default": 18
+            },
+            "side_lag_pro_min_corr": {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 1.0,
+              "default": 0.8
+            },
+            "side_lag_std_fail": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100000,
+              "default": 28
+            },
+            "side_lag_std_min_corr": {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 1.0,
+              "default": 0.8
+            }
+          }
+        }
+      }
+    }
+  }
+}

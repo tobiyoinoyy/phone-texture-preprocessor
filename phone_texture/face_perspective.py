@@ -284,6 +284,8 @@ def rectify(a, face):
 
 
 def _rectify(a, face, bottom_fallback):
+    from .runtime_config import get_active_config
+    min_taper = float(get_active_config()['geometry']['planar_perspective_min_taper_px'])
     quad, fits = reference_quad(a, face, bottom_fallback)
     rect, width, height = target_rect(quad)
     move = float(np.max(np.linalg.norm(quad-rect, axis=1)))
@@ -292,7 +294,7 @@ def _rectify(a, face, bottom_fallback):
                  quad=quad.tolist(), target=rect.tolist(), target_size=[width, height],
                  max_corner_move_px=move, edge_fits=fits, taper_top_bottom_px=tb, taper_left_right_px=lr,
                  bottom_seam='outline_inset_fallback' if bottom_fallback else 'fixed_window')
-    if max(abs(tb), abs(lr)) < MIN_TAPER_PX:
+    if max(abs(tb), abs(lr)) < min_taper:
         return None, dict(proof, action='unchanged_taper_within_noise')
     if move > MAX_CORNER_MOVE*width:
         raise Rejected('corner_move_exceeds_plausible_tilt')
@@ -310,14 +312,17 @@ def _rectify(a, face, bottom_fallback):
                      opaque_area_ratio=area[1]/area[0], resampling='single_premultiplied_cubic')
 
 
-def prepare(files, geometry, process):
+def prepare(files, geometry, process, *, enabled=None):
     """Rectify front/back into a new selected folder; geometry rows are re-bound."""
+    from .runtime_config import get_active_config
+    if enabled is None:
+        enabled = bool(get_active_config()['geometry']['planar_perspective_enabled'])
     process = Path(process)
     process.mkdir(parents=True, exist_ok=False)
     selected = process/'selected'
     selected.mkdir()
     before = {f: digest(p) for f, p in files.items()}
-    report = dict(version='planar-face-perspective-v1', default_enabled=True,
+    report = dict(version='planar-face-perspective-v1', default_enabled=True, enabled=bool(enabled),
                   blocks_generation=False, model_uv_verified=False, faces={}, notices=[])
     effective = copy.deepcopy(geometry)
     rows = {item['face']: item for item in effective['images']}
@@ -325,6 +330,11 @@ def prepare(files, geometry, process):
         target = selected/(face+'.png')
         if face not in FACES:
             clone_file(path, target)
+            continue
+        if not enabled:
+            clone_file(path, target)
+            report['faces'][face] = dict(source=str(path), source_sha256=before[face], applied=False,
+                                         action='disabled_by_config', output_sha256=before[face])
             continue
         with Image.open(path) as image:
             if image.mode != 'RGBA' or image.format != 'PNG':

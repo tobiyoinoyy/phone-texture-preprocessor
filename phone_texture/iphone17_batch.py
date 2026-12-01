@@ -21,6 +21,9 @@ def process_case(args):
             face_stages = report.get('face_processing') or {f: 'antenna_and_buttons' if f in ('left','right') else
                            'bottom_registration' if f == 'bottom' else 'lighting' for f in pipeline.FACES}
         else:
+            from .runtime_config import get_active_config
+            if not get_active_config()['pipeline']['iphone17_continue_review']:
+                raise ValueError(report.get('error') or '标准版严格处理未通过（已关闭降级续跑）')
             strict_error = report.get('error')
             from .iphone17_review import continue_review
             report = continue_review(case, name)
@@ -77,7 +80,9 @@ def process_case(args):
     return row
 
 
-def run(source, work, output, names, jobs, single=False, *, verify_slot_consistency=True, fail_fast_slots=False, post_qa=True):
+def run(source, work, output, names, jobs, single=False, *, verify_slot_consistency=True, fail_fast_slots=False, post_qa=True, runtime_config=None):
+    from .runtime_config import load_config, use_config
+    rt_cfg = load_config(runtime_config)
     source, work, output = pipeline.separate_paths(source, work, output)
     if type(post_qa) is not bool:
         raise ValueError('post_qa must be an explicit bool')
@@ -126,9 +131,10 @@ def run(source, work, output, names, jobs, single=False, *, verify_slot_consiste
         from .automatic import initialize_worker
         context = multiprocessing.get_context('spawn')
         slots = context.Semaphore(min(2, jobs, len(valid_tasks)))
-        with ProcessPoolExecutor(max_workers=min(jobs, len(valid_tasks)), mp_context=context,
-                                 initializer=initialize_worker, initargs=(slots,)) as pool:
-            rows.extend(pool.map(process_case, valid_tasks))
+        with use_config(rt_cfg):
+            with ProcessPoolExecutor(max_workers=min(jobs, len(valid_tasks)), mp_context=context,
+                                     initializer=initialize_worker, initargs=(slots, rt_cfg)) as pool:
+                rows.extend(pool.map(process_case, valid_tasks))
     rows.sort(key=lambda r: r['sku'])
     exported = [r['sku'] for r in rows if r['six_faces_generated']]
     processed = sum(r['six_faces_processed'] for r in rows)
@@ -152,16 +158,24 @@ def run(source, work, output, names, jobs, single=False, *, verify_slot_consiste
     if post_qa:
         from .post_qa import assess_batch as run_post_qa
         qa_dir = work/'qa'
+        pq_cfg = rt_cfg['post_qa']
         qa_report = run_post_qa(
             output, model='iphone17', raw_root=source, report_path=work/'report.json',
-            qa_dir=qa_dir, skus=list(names), render_boards=True,
+            qa_dir=qa_dir, skus=list(names),
+            render_boards=bool(pq_cfg['render_boards']),
+            thresholds=pq_cfg['thresholds'] or None,
         )
         report.update(qa_summary=qa_report['summary'], qa_report=str(qa_dir/'qa-report.json'))
+        if pq_cfg['gate_auto_exit']:
+            _, exit_category, warning_flag = auto_exit_semantics(
+                report, qa_gate=True, qa_strict=bool(pq_cfg['strict']))
+            report.update(exit_category=exit_category, warning_flag=warning_flag)
         w.save(work/'report.json', report)
     return report
 
 
 if __name__ == '__main__':
+    from .runtime_config import load_config, load_qa_thresholds
     parser = argparse.ArgumentParser()
     parser.add_argument('source', type=Path)
     parser.add_argument('--work', required=True, type=Path)
@@ -172,4 +186,16 @@ if __name__ == '__main__':
     parser.add_argument('--verify-slot-consistency', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--fail-fast-slots', action='store_true')
     parser.add_argument('--post-qa', action=argparse.BooleanOptionalAction, default=True)
-    raise SystemExit(0 if run(**vars(parser.parse_args()))['generated'] else 2)
+    parser.add_argument('--config', type=Path, default=None)
+    parser.add_argument('--qa-thresholds-json', type=Path, default=None)
+    parsed = parser.parse_args()
+    rt_cfg = load_config(parsed.config)
+    if parsed.qa_thresholds_json is not None:
+        rt_cfg['post_qa']['thresholds'].update(load_qa_thresholds(parsed.qa_thresholds_json))
+    rep = run(parsed.source, parsed.work, parsed.output, parsed.names, parsed.jobs,
+              single=parsed.single, verify_slot_consistency=parsed.verify_slot_consistency,
+              fail_fast_slots=parsed.fail_fast_slots, post_qa=parsed.post_qa,
+              runtime_config=rt_cfg)
+    if rt_cfg['post_qa']['gate_auto_exit'] and rep.get('exit_category') == 'qa_failed':
+        raise SystemExit(2)
+    raise SystemExit(0 if rep['generated'] else 2)

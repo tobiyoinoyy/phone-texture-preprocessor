@@ -22,7 +22,7 @@ phone-normalizer = "phone_normalizer.cli:main"
 phone-normalizer-uv = "phone_normalizer.uv_cli:main"
 
 [tool.setuptools.package-data]
-phone_texture = ["web_assets/*", "recognition_data/*", "seam_profiles/*.json", "top_body_profiles.json"]
+phone_texture = ["web_assets/*", "recognition_data/*", "seam_profiles/*.json", "top_body_profiles.json", "config_schema.json"]
 phone_normalizer = ["profiles/*.json"]
 texture_alignment = ["annotator.html"]
 

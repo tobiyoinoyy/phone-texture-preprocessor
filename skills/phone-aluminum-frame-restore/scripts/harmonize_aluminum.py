@@ -202,7 +202,7 @@ def bounded_lab_offset(current, proposed):
     return result, int(limited.sum())
 
 
-def restore_clipped_highlight_chroma(src_rgba, src_lab, out_lab, main_mask):
+def restore_clipped_highlight_chroma(src_rgba, src_lab, out_lab, main_mask, *, min_chroma=24.0):
     """Restore camera-clipped highlight hue at fixed output L* on chromatic frames.
 
     When a bright studio highlight saturates a single camera channel (e.g. R=255
@@ -232,7 +232,7 @@ def restore_clipped_highlight_chroma(src_rgba, src_lab, out_lab, main_mask):
     ref_a = float(np.median(src_lab[..., 1][vivid]))
     ref_b = float(np.median(src_lab[..., 2][vivid]))
     ref_c = float(np.hypot(ref_a, ref_b))
-    if ref_c < 24.0:
+    if ref_c < float(min_chroma):
         return out_lab, None
     ux, uy = ref_a / ref_c, ref_b / ref_c
     # Signed chroma deficit along the reference hue direction; on warm red/orange
@@ -1128,9 +1128,12 @@ def process_view(item, target, defaults):
             from phone_texture.lighting_spot_review import side_rail
             rail_review = side_rail(lab, out_lab, rail_ceiling, src[...,3], domain_masks['main_surface'])
         clipped_highlight_chroma = None
-        if item.get('name') in ('left', 'right', 'top', 'bottom') and 'main_surface' in domain_masks:
+        if (item.get('name') in ('left', 'right', 'top', 'bottom')
+                and 'main_surface' in domain_masks
+                and item.get('clipped_highlight_chroma_enabled', True)):
             out_lab, clipped_highlight_chroma = restore_clipped_highlight_chroma(
-                src, lab, out_lab, domain_masks['main_surface'])
+                src, lab, out_lab, domain_masks['main_surface'],
+                min_chroma=float(item.get('clipped_highlight_chroma_min_C', 24.0)))
     elif any('gamut_continuity_step_L' in domain for domain in item['domains']):
         raise ValueError('Gamut continuity requires source_lightness')
     else:
@@ -1190,7 +1193,7 @@ def process_view(item, target, defaults):
             top[active] = pixels
             camera_metal.update(status='applied' if applied else 'no_supported_change',
                                 applied_pixels=applied,gamut_limited_pixels=limited)
-        if layout == 'triple':
+        if layout == 'triple' and item.get('flash_lip_enabled', True):
             from phone_texture.flash_lip import correct as correct_flash_lip
             # Read the actual gamut-bounded lighting, including when the
             # independent lens measurement could not establish three rims.
@@ -1207,7 +1210,9 @@ def process_view(item, target, defaults):
                 proof['gamut_limited_pixels'] = limited
             camera_metal['flash_lip'] = proof
     rim_spots = None
-    if item.get('name') == 'back' and mode == 'source_lightness' and 'rear_perimeter' in domain_masks:
+    if (item.get('name') == 'back' and mode == 'source_lightness'
+            and 'rear_perimeter' in domain_masks
+            and item.get('rear_rim_spots_enabled', True)):
         from phone_texture.rear_rim_spots import correct as share_rim_light
         metal = domain_masks['rear_perimeter']
         plateau = (item.get('rear_shadow_correction') or {}).get('flat_core_bounds')

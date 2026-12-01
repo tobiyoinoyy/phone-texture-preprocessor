@@ -46,6 +46,7 @@ DEFAULT_THRESHOLDS: dict[str, Any] = {
     'frame_lip_fail_px': 3.8,
     'frame_notch_fail_px': 12.0,
     # Lighting / Endcap / Overexposure / Artifacts
+    'endcap_chromatic_min_C': 12.0,
     'endcap_dark_fail_L': 24.0,
     'endcap_dark_silver_tip_max_L': 62.0,
     'endcap_dark_chroma_fail_L': 17.5,
@@ -65,13 +66,19 @@ DEFAULT_THRESHOLDS: dict[str, Any] = {
     'lens_spread_fail_L': 12.0,
     'ccb_contrast_fail_L': 6.0,
     # Color fidelity (channel-clipping & darkened-highlight olive/yellow shift + extreme cross-face corruption)
+    'clip_hue_min_C': 18.0,
     'clip_hue_fail_pct': 2.8,
     'clip_da_p05_fail': -11.0,
+    'gy_hue_shift_min_a': 18.0,
     'gy_hue_shift_fail_pct': 8.0,
     'gy_da_p05_fail': -14.0,
     'cross_frame_fail_dL': 22.0,
     'cross_frame_fail_dE_ab': 18.0,
+    'raw_oxidized_dE_ab_exempt': 8.0,
+    'raw_wb_cast_review_chroma': None,
     # Batch statistical structure lag (high-confidence large misalignment only)
+    'side_lag_min_batch_skus': 5,
+    'side_lag_max_lag_permille': 45,
     'side_lag_pro_fail': 18,
     'side_lag_pro_min_corr': 0.80,
     'side_lag_std_fail': 28,
@@ -258,7 +265,8 @@ def _measure_frame_geometry(rgba: np.ndarray, face: str) -> dict[str, Any]:
     }
 
 
-def _measure_frame_color(rgba: np.ndarray, face: str) -> dict[str, Any]:
+def _measure_frame_color(rgba: np.ndarray, face: str, cfg: dict[str, Any] | None = None) -> dict[str, Any]:
+    t = DEFAULT_THRESHOLDS if cfg is None else cfg
     arr = np.ascontiguousarray(np.transpose(rgba, (1, 0, 2))) if face in ('left', 'right') else rgba
     alpha = arr[..., 3]
     rgb = arr[..., :3]
@@ -348,13 +356,13 @@ def _measure_frame_color(rgba: np.ndarray, face: str) -> dict[str, Any]:
         dark_drop = Lm - min(Ls, Le)
         bright_jump = max(Ls, Le) - Lm
         lr_diff = abs(Ls - Le)
-        if Cm >= 12.0:
+        if Cm >= float(t['endcap_chromatic_min_C']):
             chroma_drop = Cm - min(Cs, Ce)
 
-    # Single-channel RGB>=254 clipping green/yellow hue shift on genuinely chromatic aluminum (Cm >= 18)
+    # Single-channel RGB>=254 clipping green/yellow hue shift on genuinely chromatic aluminum
     clip_hue_pct = 0.0
     clip_da_p05 = 0.0
-    if Cm >= 18.0:
+    if Cm >= float(t['clip_hue_min_C']):
         clipped = opaque & (max_ch >= 254) & ((max_ch.astype(np.int16) - min_ch.astype(np.int16)) >= 40)
         if int(clipped.sum()) >= 20:
             c_lab = lab[clipped]
@@ -366,11 +374,11 @@ def _measure_frame_color(rgba: np.ndarray, face: str) -> dict[str, Any]:
             clip_hue_pct = 100.0 * float(bad.sum()) / op_count
             clip_da_p05 = float(np.percentile(da, 5))
 
-    # QA-04: Intra-face olive/mustard greenish-yellow blotch on warm chromatic frames (am > 18),
+    # QA-04: Intra-face olive/mustard greenish-yellow blotch on warm chromatic frames,
     # catching darkened camera-R-clipped highlights even when final R < 253 (e.g. pmax_row69).
     gy_hue_shift_pct = 0.0
     gy_da_p05 = 0.0
-    if am > 18.0:
+    if am > float(t['gy_hue_shift_min_a']):
         op_lab = lab[opaque]
         da_all = op_lab[:, 1] - am
         gy_bad = (op_lab[:, 1] < am - 14.0) & (op_lab[:, 2] > bm - 6.0) & (op_lab[:, 0] > 45.0)
@@ -819,7 +827,7 @@ def assess_sku(
                             ))
         else:
             geo = _measure_frame_geometry(rgba, face)
-            col = _measure_frame_color(rgba, face)
+            col = _measure_frame_color(rgba, face, cfg)
             metrics['faces'][face] = {'geometry': geo, 'color': col}
             if geo.get('empty') or col.get('empty'):
                 findings.append(_finding(
@@ -863,7 +871,7 @@ def assess_sku(
             # Endcap dark charcoal / bright overshoot (distinguish bright silver tips from charcoal black!)
             dd, cd, bj = col['dark_drop'], col['chroma_drop'], col['bright_jump']
             cm, min_tip_L = col['Cm'], col['min_tip_L']
-            if cm >= 12.0:
+            if cm >= float(cfg['endcap_chromatic_min_C']):
                 is_charcoal = (
                     dd >= cfg['endcap_dark_fail_L']
                     or (dd >= cfg['endcap_dark_chroma_fail_L'] and cd >= cfg['endcap_dark_chroma_fail_C'])
@@ -936,10 +944,17 @@ def assess_sku(
 
             frame_labs[face] = np.array([col['Lm'], col['am'], col['bm']], dtype=np.float32)
 
-    # 4. Passive raw lightbox telemetry (recorded for oxidation attribution & diagnostics; non-blocking)
+    # 4. Raw lightbox telemetry (optionally emits REVIEW raw_lightbox_wb_cast when configured)
     raw_wb = _measure_raw_lightbox_wb(raw_dir)
     if raw_wb:
         metrics['raw_wb'] = raw_wb
+        wb_review_lim = cfg.get('raw_wb_cast_review_chroma')
+        if wb_review_lim is not None and raw_wb.get('bg_chroma', 0.0) >= float(wb_review_lim):
+            findings.append(_finding(
+                'raw_lightbox_wb_cast', 'REVIEW', 'color', 'all', 'upstream_reshoot',
+                f'拍摄灯箱背景白平衡明显偏色（bg_chroma={raw_wb["bg_chroma"]:.1f}, bg_b={raw_wb["bg_b"]:.1f}）',
+                value=raw_wb, threshold=float(wb_review_lim),
+            ))
 
     # 5. Extreme cross-frame corruption within the same SKU (genuine raw oxidation auto-passes)
     if len(frame_labs) == 4:
@@ -958,7 +973,9 @@ def assess_sku(
             'max_dE_ab': round(max_dE_ab, 2),
             'worst_face': worst_face,
         }
-        raw_oxidized = (raw_wb.get('raw_cross_frame_max_dE_ab', 0.0) >= 8.0) if raw_wb else False
+        raw_oxidized = (
+            raw_wb.get('raw_cross_frame_max_dE_ab', 0.0) >= float(cfg['raw_oxidized_dE_ab_exempt'])
+        ) if raw_wb else False
         if max_dL >= cfg['cross_frame_fail_dL'] or (max_dE_ab >= cfg['cross_frame_fail_dE_ab'] and not raw_oxidized):
             findings.append(_finding(
                 'cross_frame_color_mismatch', 'FAIL', 'color', worst_face, 'algorithm_defect',
@@ -1004,7 +1021,8 @@ def _apply_batch_statistical_checks(
             prof = _side_gradient_profile(rgba)
             if prof is not None:
                 profs.append((sku, prof))
-        if len(profs) < 5:
+        min_batch = max(2, int(cfg.get('side_lag_min_batch_skus', 5)))
+        if len(profs) < min_batch:
             continue
         stats['side_alignment_checked'] = True
         tmpl = np.median(np.stack([p for _, p in profs], axis=0), axis=0)
@@ -1013,9 +1031,10 @@ def _apply_batch_statistical_checks(
         is_std = (model == 'iphone17')
         f_lim = cfg['side_lag_std_fail'] if is_std else cfg['side_lag_pro_fail']
         min_corr = cfg['side_lag_std_min_corr'] if is_std else cfg['side_lag_pro_min_corr']
+        max_lag = max(5, int(cfg.get('side_lag_max_lag_permille', 45)))
         for sku, prof in profs:
             best_lag, best_corr = 0, -1.0
-            for lag in range(-45, 46):
+            for lag in range(-max_lag, max_lag + 1):
                 if lag >= 0:
                     c = float(np.dot(prof[lag:], tmpl[:len(prof) - lag]))
                 else:
@@ -1411,6 +1430,7 @@ def assess_batch(
         'summary': summary,
         'batch_stats': batch_stats,
         'thresholds': cfg,
+        'thresholds_overrides': {k: v for k, v in (thresholds or {}).items() if DEFAULT_THRESHOLDS.get(k) != v},
         'review_boards': boards,
         'skus': records,
     }
