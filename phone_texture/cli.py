@@ -53,8 +53,19 @@ def main(argv=None):
     command.add_argument('--protection-policy',choices=('sticker_only','none'),default='none',help='none：不使用逐像素保护区；保留材质、机身与结构质量检查')
     command.add_argument('--lighting-profile',choices=('baseline','accepted-shadow-lift-v1','accepted-shadow-lift-v2'),default='accepted-shadow-lift-v2',help='按源图调光；整合版仍需视觉审核')
     command.add_argument('--review-fallback',choices=('fail','preserve-source'),default='preserve-source',help='保留原位置像素并输出待核对候选；fail保留严格对照')
-    command.add_argument('--verify-slot-consistency',action=argparse.BooleanOptionalAction,default=True,help='批处理前置 6 面槽位/方向一致性自检（默认开启；发现高置信度错槽直接阻断并给出建议交换清单）')
+    command.add_argument('--verify-slot-consistency',action=argparse.BooleanOptionalAction,default=True,help='批处理前置 6 面槽位/方向一致性自检（默认开启；批量模式下默认隔离错槽单台并继续其余 SKU）')
+    command.add_argument('--fail-fast-slots',action='store_true',help='前置槽位检查发现任何错槽时立即中止整批（默认仅隔离错槽单台）')
+    command.add_argument('--post-qa',action=argparse.BooleanOptionalAction,default=True,help='出图后自动运行独立 5 维视觉像素自检并生成 qa-report.json 与黄/红灯审查板（默认开启）')
     command.add_argument('--debug-evidence',action='store_true',help='写出完整的几何/光照多倍放大取证 PNG（体积较大，默认关闭）')
+    qa_cmd = sub.add_parser('qa', help='独立后置视觉像素自检：对六面成品输出 PASS / REVIEW / FAIL 分级、归因与定向对比审查板')
+    qa_cmd.add_argument('output', type=Path, help='成品目录（单台六面目录或批量 SKU 根目录）')
+    qa_cmd.add_argument('--model', choices=('iphone17', 'iphone17pro', 'iphone17promax'), help='手机型号（缺省时优先从 --report 或背面尺寸自动推断）')
+    qa_cmd.add_argument('--raw', type=Path, help='原始六面图目录（用于灯箱白平衡偏色检测、真机氧化归因与原图对照拼板）')
+    qa_cmd.add_argument('--report', type=Path, help='过程 report.json 路径（关联阶段状态、SHA-256 与镜头覆盖率校验）')
+    qa_cmd.add_argument('--qa-dir', type=Path, help='自检报告与审查板输出目录（默认输出至 <output>-qa）')
+    qa_cmd.add_argument('--skus', nargs='+', help='仅检查指定 SKU 列表')
+    qa_cmd.add_argument('--no-boards', action='store_true', help='跳过黄/红灯 4 联审查板 PNG 生成')
+    qa_cmd.add_argument('--strict', action='store_true', help='严格门禁模式：存在 REVIEW（黄灯）时也返回退出码 2')
     for mode, help_text in (('standardize', '原始六面照片：抠图、去支架、四面摆正、精裁'), ('deskew', '已裁切透明贴图：只摆正选定边框，原样保留其他面')):
         command = sub.add_parser(mode, help=help_text)
         command.add_argument('input', type=Path)
@@ -141,6 +152,40 @@ def main(argv=None):
             if args.saved_review_manifest_sha256 is not None:
                 options += ['--saved-review-manifest-sha256', args.saved_review_manifest_sha256]
             return browser_main(options)
+        elif args.command == 'qa':
+            from .post_qa import assess_batch as run_post_qa
+            qa_report = run_post_qa(
+                args.output,
+                model=args.model,
+                raw_root=args.raw,
+                report_path=args.report,
+                qa_dir=args.qa_dir,
+                skus=args.skus,
+                render_boards=not args.no_boards,
+            )
+            summary = qa_report['summary']
+            flagged = [
+                {
+                    'sku': r['sku'],
+                    'grade': r['grade'],
+                    'attribution': r['attribution'],
+                    'codes': [f['code'] for f in r['findings']],
+                    'review_board': r.get('review_board'),
+                }
+                for r in qa_report['skus']
+                if r['grade'] != 'PASS'
+            ]
+            out_payload = {
+                'schema': qa_report['schema'],
+                'model': qa_report['model'],
+                'qa_report': str(Path(qa_report['qa_dir']) / 'qa-report.json'),
+                'summary': summary,
+                'flagged_skus': flagged,
+            }
+            print(json.dumps(out_payload, ensure_ascii=False, indent=2))
+            if summary['fail'] > 0 or (args.strict and summary['review'] > 0):
+                return 2
+            return 0
         elif args.command == 'auto':
             if args.saved_review_manifest_sha256 is not None:
                 digest = args.saved_review_manifest_sha256
@@ -156,18 +201,31 @@ def main(argv=None):
                 result = standard_run(args.input,args.work,args.output,single_name=args.single_name,
                                       device=args.device,cpu_threads=args.cpu_threads,
                                       verify_slot_consistency=args.verify_slot_consistency)
+                if args.post_qa and args.output is not None and Path(args.output).is_dir():
+                    from .post_qa import assess_batch as run_post_qa
+                    qa_dir = Path(args.work) / 'qa'
+                    qa_report = run_post_qa(
+                        args.output, model='iphone17', raw_root=args.input,
+                        qa_dir=qa_dir, skus=[args.single_name], render_boards=True,
+                    )
+                    result['qa_summary'] = qa_report['summary']
+                    result['qa_report'] = str(qa_dir / 'qa-report.json')
                 exit_code, exit_category, warning_flag = auto_exit_semantics(result)
                 summary = {k:result.get(k) for k in ('status','processed','total','visual_approved','seconds','output')}
                 summary.update(exit_category=exit_category, warning_flag=warning_flag)
+                if 'qa_summary' in result:
+                    summary.update(qa_summary=result['qa_summary'], qa_report=result.get('qa_report'))
                 print(json.dumps(summary,ensure_ascii=False,indent=2))
                 return exit_code
             from .automatic import run
             result = run(args.input,args.work,args.output,jobs=args.jobs,device=args.device,
                          cpu_threads=args.cpu_threads,skus=args.skus,single_name=args.single_name,
-                         inference_slots=args.inference_slots,experimental_concurrency=args.experimental_concurrency,model=args.model,protection_policy=args.protection_policy,review_fallback=args.review_fallback,lighting_profile=args.lighting_profile,resume_geometry_from=args.resume_geometry_from,require_geometry_resume=args.require_geometry_resume,bottom_alignment=args.bottom_alignment,source_body_reference_review=args.source_body_reference_review,side_candidate_review=args.side_candidate_review,saved_review_manifest=args.saved_review_manifest,saved_review_manifest_sha256=args.saved_review_manifest_sha256,debug_evidence=args.debug_evidence,verify_slot_consistency=args.verify_slot_consistency)
+                         inference_slots=args.inference_slots,experimental_concurrency=args.experimental_concurrency,model=args.model,protection_policy=args.protection_policy,review_fallback=args.review_fallback,lighting_profile=args.lighting_profile,resume_geometry_from=args.resume_geometry_from,require_geometry_resume=args.require_geometry_resume,bottom_alignment=args.bottom_alignment,source_body_reference_review=args.source_body_reference_review,side_candidate_review=args.side_candidate_review,saved_review_manifest=args.saved_review_manifest,saved_review_manifest_sha256=args.saved_review_manifest_sha256,debug_evidence=args.debug_evidence,verify_slot_consistency=args.verify_slot_consistency,fail_fast_slots=args.fail_fast_slots,post_qa=args.post_qa)
             exit_code, exit_category, warning_flag = auto_exit_semantics(result)
             summary = {k:result.get(k) for k in ('status','processed','generated','source_preserved_candidates','effect_warning_candidates','total','visual_approved','seconds','output')}
             summary.update(exit_category=exit_category, warning_flag=warning_flag)
+            if 'qa_summary' in result:
+                summary.update(qa_summary=result['qa_summary'], qa_report=result.get('qa_report'))
             print(json.dumps(summary,ensure_ascii=False,indent=2))
             return exit_code
         elif args.command == 'start':

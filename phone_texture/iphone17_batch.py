@@ -77,35 +77,59 @@ def process_case(args):
     return row
 
 
-def run(source, work, output, names, jobs, single=False, *, verify_slot_consistency=True):
+def run(source, work, output, names, jobs, single=False, *, verify_slot_consistency=True, fail_fast_slots=False, post_qa=True):
     source, work, output = pipeline.separate_paths(source, work, output)
+    if type(post_qa) is not bool:
+        raise ValueError('post_qa must be an explicit bool')
+    if type(fail_fast_slots) is not bool:
+        raise ValueError('fail_fast_slots must be an explicit bool')
     if not 1 <= jobs <= 8 or not names or len(set(names)) != len(names):
         raise ValueError('无效的标准版批次参数')
     if any(not n or n.startswith('.') or Path(n).name != n for n in names):
         raise ValueError('无效的 SKU 目录名')
     if single and names != [source.name]:
         raise ValueError('单台原图目录与批次名称不符')
-    tasks = [(source if single else source/n, work, output, n) for n in names]
+    all_tasks = [(source if single else source/n, work, output, n) for n in names]
     slot_errors = []
-    for folder, _, _, name in tasks:
+    valid_tasks = []
+    slot_blocked_rows = []
+    for task in all_tasks:
+        folder, _, _, name = task
         sku_files = w.face_files(folder)
         if verify_slot_consistency:
             from .view_recognition import verify_slot_consistency as _check_slots, format_slot_mismatch_error
             slot_check = _check_slots(sku_files, standard=True)
             if not slot_check['consistent']:
-                slot_errors.append(format_slot_mismatch_error(name, slot_check))
-    if slot_errors:
+                msg = format_slot_mismatch_error(name, slot_check)
+                slot_errors.append(msg)
+                slot_blocked_rows.append(dict(
+                    sku=name,
+                    status='failed',
+                    six_faces_generated=False,
+                    six_faces_processed=False,
+                    slot_consistency_failed=True,
+                    slot_consistency_check=slot_check,
+                    error=msg,
+                    seconds=0.0,
+                    stage_status=dict(geometry='blocked', lighting='blocked', structure='blocked', seam='blocked'),
+                ))
+                continue
+        valid_tasks.append(task)
+    if slot_errors and (fail_fast_slots or single or len(names) == 1):
         raise ValueError('\n'.join(slot_errors))
     pipeline.fresh(work)
     pipeline.fresh(output)
     work.mkdir(parents=True)
     output.mkdir(parents=True)
-    from .automatic import initialize_worker
-    context = multiprocessing.get_context('spawn')
-    slots = context.Semaphore(min(2,jobs,len(tasks)))
-    with ProcessPoolExecutor(max_workers=min(jobs,len(tasks)), mp_context=context,
-                             initializer=initialize_worker, initargs=(slots,)) as pool:
-        rows = list(pool.map(process_case,tasks))
+    rows = list(slot_blocked_rows)
+    if valid_tasks:
+        from .automatic import initialize_worker
+        context = multiprocessing.get_context('spawn')
+        slots = context.Semaphore(min(2, jobs, len(valid_tasks)))
+        with ProcessPoolExecutor(max_workers=min(jobs, len(valid_tasks)), mp_context=context,
+                                 initializer=initialize_worker, initargs=(slots,)) as pool:
+            rows.extend(pool.map(process_case, valid_tasks))
+    rows.sort(key=lambda r: r['sku'])
     exported = [r['sku'] for r in rows if r['six_faces_generated']]
     processed = sum(r['six_faces_processed'] for r in rows)
     if processed == len(rows):
@@ -125,6 +149,15 @@ def run(source, work, output, names, jobs, single=False, *, verify_slot_consiste
     if status.startswith(('partial','review')):
         w.save(work/'partial-candidate-manifest.json', dict(generated=len(exported), items=rows))
     w.save(work/'report.json', report)
+    if post_qa:
+        from .post_qa import assess_batch as run_post_qa
+        qa_dir = work/'qa'
+        qa_report = run_post_qa(
+            output, model='iphone17', raw_root=source, report_path=work/'report.json',
+            qa_dir=qa_dir, skus=list(names), render_boards=True,
+        )
+        report.update(qa_summary=qa_report['summary'], qa_report=str(qa_dir/'qa-report.json'))
+        w.save(work/'report.json', report)
     return report
 
 
@@ -137,4 +170,6 @@ if __name__ == '__main__':
     parser.add_argument('--jobs', type=int, default=1)
     parser.add_argument('--single', action='store_true')
     parser.add_argument('--verify-slot-consistency', action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument('--fail-fast-slots', action='store_true')
+    parser.add_argument('--post-qa', action=argparse.BooleanOptionalAction, default=True)
     raise SystemExit(0 if run(**vars(parser.parse_args()))['generated'] else 2)

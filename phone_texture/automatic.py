@@ -589,9 +589,11 @@ def export_complete_candidates(attempts,work,output):
 def run(source,work=None,output=None,*,jobs=1,device='auto',skus=None,single_name='SKU_01',cpu_threads=1,
         inference_slots=None,experimental_concurrency=False,model=None,protection_policy='sticker_only',review_fallback='fail',lighting_profile='accepted-shadow-lift-v2',resume_geometry_from=None,bottom_alignment='appearance',source_body_reference_review=False,
         saved_review_manifest=None,saved_review_manifest_sha256=None,require_geometry_resume=False,
-        side_candidate_review=False,debug_evidence=False,verify_slot_consistency=True):
+        side_candidate_review=False,debug_evidence=False,verify_slot_consistency=True,fail_fast_slots=False,post_qa=True):
     from .frame_seams import profile
+    if type(post_qa) is not bool:raise ValueError('post_qa must be an explicit bool')
     if type(verify_slot_consistency) is not bool:raise ValueError('verify_slot_consistency must be an explicit bool')
+    if type(fail_fast_slots) is not bool:raise ValueError('fail_fast_slots must be an explicit bool')
     if type(debug_evidence) is not bool:raise ValueError('debug_evidence must be an explicit bool')
     if type(source_body_reference_review) is not bool:raise ValueError('source_body_reference_review must be an explicit bool')
     if type(require_geometry_resume) is not bool:raise ValueError('require_geometry_resume must be an explicit bool')
@@ -620,7 +622,11 @@ def run(source,work=None,output=None,*,jobs=1,device='auto',skus=None,single_nam
     names=[single_name] if is_single else (skus or sorted(p.name for p in source.iterdir() if p.is_dir() and not p.name.startswith('.')))
     if not names or len(names)!=len(set(names)):raise ValueError('Empty or duplicate SKU selection')
     # Validate the entire queue before any expensive inference.
+    # QA-05: In multi-SKU batches, isolate slot-mismatched SKUs as failed upstream
+    # attempts instead of aborting the entire batch (unless fail_fast_slots=True).
     slot_errors = []
+    valid_names = []
+    slot_blocked_rows = []
     for name in names:
         if Path(name).name!=name or name in ('.','..'):raise ValueError('Unsafe SKU name')
         sku_files = w.face_files(source if is_single else source/name)
@@ -628,8 +634,22 @@ def run(source,work=None,output=None,*,jobs=1,device='auto',skus=None,single_nam
             from .view_recognition import verify_slot_consistency as _check_slots, format_slot_mismatch_error
             slot_check = _check_slots(sku_files, standard=False)
             if not slot_check['consistent']:
-                slot_errors.append(format_slot_mismatch_error(name, slot_check))
-    if slot_errors:
+                msg = format_slot_mismatch_error(name, slot_check)
+                slot_errors.append(msg)
+                slot_blocked_rows.append(dict(
+                    sku=name,
+                    status='failed',
+                    six_faces_generated=False,
+                    six_faces_processed=False,
+                    slot_consistency_failed=True,
+                    slot_consistency_check=slot_check,
+                    error=msg,
+                    seconds=0.0,
+                    stage_status=dict(geometry='blocked', lighting='blocked', structure='blocked', seam='blocked'),
+                ))
+                continue
+        valid_names.append(name)
+    if slot_errors and (fail_fast_slots or is_single or len(names) == 1):
         raise ValueError('\n'.join(slot_errors))
     saved_review_descriptors={}
     saved_review_digest=None
@@ -640,20 +660,20 @@ def run(source,work=None,output=None,*,jobs=1,device='auto',skus=None,single_nam
         if saved_review_manifest_sha256 is not None and saved_review_manifest_sha256!=saved_review_digest:
             raise ValueError('Saved review manifest changed since the request was created')
         saved_review_descriptors=load_selected(saved_review_manifest,
-            {name:source if is_single else source/name for name in names},
+            {name:source if is_single else source/name for name in valid_names},
             dict(model=model,protection_policy=protection_policy,review_fallback=review_fallback,
                 lighting_profile=lighting_profile,bottom_alignment=bottom_alignment,
                 source_body_reference_review=source_body_reference_review),
             expected_manifest_sha256=saved_review_digest)
     resume_root=Path(resume_geometry_from).expanduser().resolve() if resume_geometry_from is not None else None
-    if require_geometry_resume and resume_root is None and set(saved_review_descriptors)!=set(names):
+    if require_geometry_resume and resume_root is None and set(saved_review_descriptors)!=set(valid_names):
         raise ValueError('Required geometry resume needs an explicit checkpoint for ordinary processing')
     if resume_root is not None and not (resume_root/'cases').is_dir():raise ValueError('Geometry resume requires an existing batch work directory')
     if resume_root is not None:pipeline.separate_paths(resume_root,work,output)
     work.mkdir(parents=True);begin=time.perf_counter()
     protocol=dict(profile=PROFILE,protection_policy=protection_policy,hard_pixel_protection_zones=protection_policy!='none',started_at=datetime.datetime.now(datetime.timezone.utc).isoformat(),
         input=str(source),output=str(output),jobs=jobs,cpu_threads_per_worker=cpu_threads,
-        skus=names,historical_masks_guides_landmarks_or_reviews_reused=bool(saved_review_descriptors),runtime_agent_required=False,manual_annotations_required=False,
+        skus=names,slot_blocked_skus=[r['sku'] for r in slot_blocked_rows],historical_masks_guides_landmarks_or_reviews_reused=bool(saved_review_descriptors),runtime_agent_required=False,manual_annotations_required=False,
         segmentation_model='ZhengPeng7/BiRefNet_dynamic',alignment_basis='back_image',
         segmentation_max_side_by_face={f:1536 if f=='front' else 1024 for f in pipeline.FACES},
         maximum_simultaneous_segmentation_calls=slots,experimental_concurrency=experimental_concurrency,
@@ -672,20 +692,25 @@ def run(source,work=None,output=None,*,jobs=1,device='auto',skus=None,single_nam
         saved_review_manifest_sha256=saved_review_digest,
         saved_review_selected_skus=sorted(saved_review_descriptors),
         saved_processing_results_reused=bool(saved_review_descriptors),
-        normal_processing_skus=[n for n in names if n not in saved_review_descriptors],
+        normal_processing_skus=[n for n in valid_names if n not in saved_review_descriptors],
         saved_review_requires_current_sources_and_evidence=True,require_geometry_resume=require_geometry_resume)
     write(work/'protocol.json',protocol)
-    tasks=[(n,str(source if is_single else source/n),str(work/'cases'/n),device,cpu_threads,model,protection_policy,review_fallback,lighting_profile,str(resume_root/'cases'/n) if resume_root else None,bottom_alignment,source_body_reference_review,saved_review_descriptors.get(n),require_geometry_resume,side_candidate_review,debug_evidence) for n in names]
+    tasks=[(n,str(source if is_single else source/n),str(work/'cases'/n),device,cpu_threads,model,protection_policy,review_fallback,lighting_profile,str(resume_root/'cases'/n) if resume_root else None,bottom_alignment,source_body_reference_review,saved_review_descriptors.get(n),require_geometry_resume,side_candidate_review,debug_evidence) for n in valid_names]
+    total_skus=len(names)
     result=[]
     progress_rows=[]
     def record_done(row):
         result.append(row)
         progress_rows.append(_progress_summary(row))
-        write(work/'progress.json',dict(finished=len(result),total=len(tasks),attempts=progress_rows))
+        write(work/'progress.json',dict(finished=len(result),total=total_skus,attempts=progress_rows))
         print(json.dumps({k:row.get(k) for k in ('sku','status','seconds','error')},ensure_ascii=False),flush=True)
+    for blocked_row in slot_blocked_rows:
+        record_done(blocked_row)
     context=multiprocessing.get_context('spawn')
-    use_two_stage=(jobs>1 and len(names)>1 and resume_root is None and not saved_review_descriptors)
-    if use_two_stage:
+    use_two_stage=(jobs>1 and len(valid_names)>1 and resume_root is None and not saved_review_descriptors)
+    if not tasks:
+        pass
+    elif use_two_stage:
         # Decouple GPU/MPS BiRefNet workers (warm model, released as soon as
         # segmentation completes) from pure-CPU downstream lighting/seam workers.
         seg_workers=min(slots,len(names))
@@ -740,21 +765,30 @@ def run(source,work=None,output=None,*,jobs=1,device='auto',skus=None,single_nam
                 record_done(row)
     result.sort(key=lambda r:r['sku']);completed=sum(r.get('six_faces_processed',False) for r in result)
     generated=sum(r.get('six_faces_generated',r.get('six_faces_processed',False)) for r in result)
-    report=dict(protocol=protocol,attempts=result,processed=completed,generated=generated,source_preserved_candidates=sum(r.get('status')=='source_preserved_needs_review' for r in result),effect_warning_candidates=sum(r.get('status')=='full_stages_effect_warning_needs_review' for r in result),total=len(tasks),
-        visual_approved=0,seconds=time.perf_counter()-begin,status='failed' if completed!=len(tasks) else 'processed_needs_visual_review')
+    report=dict(protocol=protocol,attempts=result,processed=completed,generated=generated,source_preserved_candidates=sum(r.get('status')=='source_preserved_needs_review' for r in result),effect_warning_candidates=sum(r.get('status')=='full_stages_effect_warning_needs_review' for r in result),slot_blocked_skus=[r['sku'] for r in slot_blocked_rows],total=total_skus,
+        visual_approved=0,seconds=time.perf_counter()-begin,status='failed' if completed!=total_skus else 'processed_needs_visual_review')
     # A partial batch is explicitly partial; every exported SKU still has
     # six verified faces. One failed SKU must not hide other complete results.
-    if completed==len(tasks) or (protection_policy=='none' and generated>0):
+    if completed==total_skus or (protection_policy=='none' and generated>0):
         names_exported=export_complete_candidates(result,work,output)
         report.update(output=str(output),exported_skus=names_exported)
-        if completed!=len(tasks):
-            report.update(status='review_candidates_needs_visual_review' if generated==len(tasks) else 'partial_candidates_needs_visual_review',partial_batch=generated!=len(tasks))
+        if completed!=total_skus:
+            report.update(status='review_candidates_needs_visual_review' if generated==total_skus else 'partial_candidates_needs_visual_review',partial_batch=generated!=total_skus)
             from .candidate_manifest import candidate_manifest_item
-            write(work/'partial-candidate-manifest.json',dict(generated=len(names_exported),total=len(tasks),
+            write(work/'partial-candidate-manifest.json',dict(generated=len(names_exported),total=total_skus,
                 visual_approved=0,notice='Only complete six-face candidates are exported; incomplete SKUs are listed, not presented as completed.',
                 items=[candidate_manifest_item(row) for row in result]))
     from .cli import auto_exit_semantics
     _, exit_category, warning_flag = auto_exit_semantics(report)
     report.update(exit_category=exit_category, warning_flag=warning_flag)
     write(work/'report.json',report)
+    if post_qa:
+        from .post_qa import assess_batch as run_post_qa
+        qa_dir = work/'qa'
+        qa_report = run_post_qa(
+            output, model=model, raw_root=source, report_path=work/'report.json',
+            qa_dir=qa_dir, skus=names, render_boards=True,
+        )
+        report.update(qa_summary=qa_report['summary'], qa_report=str(qa_dir/'qa-report.json'))
+        write(work/'report.json', report)
     return report

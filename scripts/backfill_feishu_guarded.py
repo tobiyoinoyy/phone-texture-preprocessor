@@ -82,10 +82,22 @@ def build_reason(attempt: dict) -> str:
     return '六面已带提示回填。' + '；'.join(parts) + '。'
 
 
+def load_qa_records(qa_report_path: Path | None) -> dict[str, dict] | None:
+    """Load SKU -> QA record mapping from a post_qa `qa-report.json` file."""
+    if qa_report_path is None or not qa_report_path.is_file():
+        return None
+    data = json.loads(qa_report_path.read_text(encoding='utf-8'))
+    return {r['sku']: r for r in data.get('skus', []) if isinstance(r, dict) and r.get('sku')}
+
+
 def evaluate_backfill_eligibility(item: dict, attempt: dict | None, out_dir: Path,
-                                  *, skip_rows: set[int] | None = None):
+                                  *, skip_rows: set[int] | None = None,
+                                  qa_records: dict[str, dict] | None = None,
+                                  allow_review: bool = False,
+                                  approved_review_skus: set[str] | None = None):
     """Return (eligible: bool, reason_or_none: str | None, face_hashes: dict)."""
     row = item['row']
+    sku = item['sku']
     if item.get('missing_raw'):
         return False, 'missing_raw', {}
     if skip_rows and row in skip_rows:
@@ -101,6 +113,14 @@ def evaluate_backfill_eligibility(item: dict, attempt: dict | None, out_dir: Pat
             return False, f"blocked_stage:{b.get('stage')}:{b.get('error', '')}", {}
     if attempt.get('slot_consistency_failed'):
         return False, 'slot_consistency_failed', {}
+    if qa_records is not None and sku in qa_records:
+        qa_rec = qa_records[sku]
+        grade = qa_rec.get('grade')
+        codes = ','.join(f['code'] for f in (qa_rec.get('findings') or [])[:3])
+        if grade == 'FAIL':
+            return False, f'qa_failed:{codes or "fail"}', {}
+        if grade == 'REVIEW' and not allow_review and sku not in (approved_review_skus or ()):
+            return False, f'qa_review_required:{codes or "review"}', {}
     expected_hashes = attempt.get('final_sha256') or {}
     face_hashes = {}
     for face in FACE_ORDER:
@@ -190,14 +210,19 @@ def set_reason_cell(token: str, sheet_id: str, row: int, text: str, cwd: Path, e
 
 def plan_backfill(manifest: list[dict], attempts: dict[str, dict], out_root: Path,
                   state: dict, *, skip_rows: set[int] | None = None,
-                  update_reason: bool = True, clean_highlights: bool = True):
+                  update_reason: bool = True, clean_highlights: bool = True,
+                  qa_records: dict[str, dict] | None = None,
+                  allow_review: bool = False,
+                  approved_review_skus: set[str] | None = None):
     """Pure planning function: separates eligible uploads, highlight cleanups, and blocked skips."""
     img_tasks, reason_tasks, highlight_rows, skipped_skus = [], [], [], []
     for item in manifest:
         sku, row, sid = item['sku'], item['row'], item['sheet_id']
         att = attempts.get(sku)
         eligible, block_reason, face_hashes = evaluate_backfill_eligibility(
-            item, att, out_root / sku, skip_rows=skip_rows)
+            item, att, out_root / sku, skip_rows=skip_rows,
+            qa_records=qa_records, allow_review=allow_review,
+            approved_review_skus=approved_review_skus)
         if not eligible:
             skipped_skus.append({'row': row, 'sku': sku, 'reason': block_reason})
             if update_reason and block_reason == 'missing_raw':
@@ -233,6 +258,10 @@ def main(argv=None):
     ap.add_argument('--skip-rows', type=int, nargs='*', default=[])
     ap.add_argument('--update-reason', action=argparse.BooleanOptionalAction, default=True)
     ap.add_argument('--clean-highlights', action=argparse.BooleanOptionalAction, default=True)
+    ap.add_argument('--qa-report', type=Path, default=None, help='后置自检 qa-report.json 路径（缺省自动探测 03_运行过程记录/<SPU>/qa/qa-report.json）')
+    ap.add_argument('--allow-review', action='store_true', help='允许黄灯（REVIEW）SKU 放行回填（FAIL 始终阻断）')
+    ap.add_argument('--approve-review-skus', nargs='*', default=[], help='仅放行指定已人工复核通过的黄灯 SKU')
+    ap.add_argument('--ignore-qa', action='store_true', help='显式跳过 qa-report.json 门禁')
     ap.add_argument('--dry-run', action='store_true')
     args = ap.parse_args(argv)
 
@@ -247,14 +276,30 @@ def main(argv=None):
     manifest = json.loads((base / '00_清单与日志' / 'manifest.json').read_text())[spu]
     report = json.loads((base / '03_运行过程记录' / spu / 'report.json').read_text())
     attempts = {a['sku']: a for a in report.get('attempts', [])}
+    qa_path = None
+    if not args.ignore_qa:
+        if args.qa_report is not None:
+            qa_path = args.qa_report.expanduser().resolve()
+        else:
+            for cand in (
+                base / '03_运行过程记录' / spu / 'qa' / 'qa-report.json',
+                base / '03_运行过程记录' / spu / 'qa-report.json',
+            ):
+                if cand.is_file():
+                    qa_path = cand
+                    break
+    qa_records = load_qa_records(qa_path)
     state_path = base / '00_清单与日志' / f'backfill_state_{spu}.json'
     state = json.loads(state_path.read_text()) if state_path.exists() else {'images': {}, 'reasons': {}}
     img_tasks, reason_tasks, highlight_rows, skipped = plan_backfill(
         manifest, attempts, base / '02_最终处理结果' / spu, state,
         skip_rows=set(args.skip_rows), update_reason=args.update_reason,
-        clean_highlights=args.clean_highlights)
+        clean_highlights=args.clean_highlights,
+        qa_records=qa_records, allow_review=args.allow_review,
+        approved_review_skus=set(args.approve_review_skus))
     summary = {
-        'spu': spu, 'dry_run': args.dry_run, 'images_queued': len(img_tasks),
+        'spu': spu, 'dry_run': args.dry_run, 'qa_report': str(qa_path) if qa_path else None,
+        'images_queued': len(img_tasks),
         'reasons_queued': len(reason_tasks), 'highlight_cleanups_queued': len(highlight_rows),
         'skipped_skus': skipped,
     }
