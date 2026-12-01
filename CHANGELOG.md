@@ -1,5 +1,23 @@
 # 更新记录
 
+## 六面工坊 0.2.7 — 2026-12-01
+
+产品版本 **0.2.7**，处理引擎与插件版本 **1.6.7**。
+
+### 自动化视觉像素自检（Post-QA）与端到端门禁体系（QA-01..QA-06）
+- **独立 5 维视觉像素自检引擎（`phone_texture/post_qa.py` / `phone-texture qa`）**：支持对六面成品输出 `PASS / REVIEW / FAIL` 分级、自动归因（`clean` / `upstream_reshoot` / `algorithm_defect`）与定向对比审查板，新增彩色炭黑暗帽保底检测（QA-03）、橙/红橙边框高光发绿斑块检测（QA-04）、未出图 `FAIL` 机 3×2 原图六面诊断板（QA-06），并豁免纯正面跳过可选边缘匀光（QA-01）与六面齐全场景下的接缝误报（QA-02）。
+- **多机批跑槽位错配隔离与飞书回填门禁**：`auto` 与标准版 `iphone17_batch` 多机批跑默认隔离错槽单台记为 `FAIL / upstream_reshoot` 而不中断同批其余合格机（支持 `--fail-fast-slots` 切回严格中止，QA-05）；`scripts/backfill_feishu_guarded.py` 默认接入 `qa-report.json` 拦截 `FAIL` 及未放行 `REVIEW`。
+
+### 橙机高光发绿与侧框天线恢复修复（ALG-01 / ALG-02）
+- **ALG-01（橙机 R=255 高光压暗发绿修复 v2）**：`harmonize_aluminum.restore_clipped_highlight_chroma` 在固定输出 `L*` 下仅对“临近饱和 + 被压暗 + 存在红通道彩度亏空”的像素沿 sRGB 色域内恢复 `(a*, b*)`，消除橙色阳极铝边框芥末黄/橄榄绿条带且对正常鲜艳金属零降饱和。
+- **ALG-02 与局部刮伤天线恢复**：`auto_structure.antenna_rows` 在全宽追踪模式接受低排名候选前优先尝试恢复 `#1` 主天线条带，修复宽反光截胡导致的端帽炭黑；`antenna_material._windowed_edge_guide` 新增严格线性子集拟合回退以修复局部边框刮伤导致的天线边缘追踪失败。
+
+### 统一后台运行配置规范与 JSON Schema（`phone-texture-config/v1`）
+- 新增 [runtime_config.py](phone_texture/runtime_config.py) 与随包发布的标准 JSON Schema [config_schema.json](phone_texture/config_schema.json)，覆盖 `pipeline` / `geometry` / `lighting` / `seams` / `post_qa` 共 **86 项严格校验参数**（含全部 48 项后置 QA 阈值与可选原图白平衡 `REVIEW` 门禁），支持 `spawn` 多进程池安全透传。
+- CLI 新增 `phone-texture config-schema`（支持 `--defaults`、`--validate`），`auto` 与 `qa` 新增 `--config`、`--qa-thresholds-json`、`--qa-gate`、`--no-qa-boards` 参数，显式 CLI 优先级高于配置文件，默认值与旧版本 100% 兼容。
+
+验证：三套自动化测试共 **1,375 项通过、0 失败**（3 项跳过）；三批次累计 1,029 台实图后置自检全量回归 0 虚警、100% 检出，修复样本逐条目视验收通过。
+
 ## 六面工坊 0.2.6 — 2026-11-30
 
 产品版本 **0.2.6**，处理引擎与插件版本 **1.6.6**。
