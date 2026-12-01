@@ -202,6 +202,79 @@ def bounded_lab_offset(current, proposed):
     return result, int(limited.sum())
 
 
+def restore_clipped_highlight_chroma(src_rgba, src_lab, out_lab, main_mask):
+    """Restore camera-clipped highlight hue at fixed output L* on chromatic frames.
+
+    When a bright studio highlight saturates a single camera channel (e.g. R=255
+    on anodized orange), its recorded Lab a* is depressed toward yellow-green.
+    Subsequent source_lightness darkening lowers L* while freezing the clipped
+    a*/b*, turning the highlight into a midtone olive/mustard band. Restoring
+    only the lost chromaticity on actually-darkened clipped pixels toward the
+    upper-chroma unclipped body reference at fixed out_lab[..., 0] preserves L*
+    continuity identically, never desaturates already-vivid highlights, and
+    stays strictly inside sRGB gamut.
+    """
+    rgb = src_rgba[..., :3].astype(float)
+    alpha = src_rgba[..., 3]
+    opaque_main = main_mask & (alpha >= 240)
+    n_op = int(opaque_main.sum())
+    if n_op < 200:
+        return out_lab, None
+    max_rgb = rgb.max(axis=2)
+    # Sample only non-shadow unclipped body metal (exclude dark bevel shadows
+    # L* < 45 that would otherwise pull reference chroma downward on uniformly
+    # bright faces where R >= 245 across most of the body).
+    unclipped = opaque_main & (max_rgb < 245.0) & (src_lab[..., 0] >= 45.0)
+    if int(unclipped.sum()) < max(100, int(0.08 * n_op)):
+        return out_lab, None
+    src_c = np.hypot(src_lab[..., 1], src_lab[..., 2])
+    vivid = unclipped & (src_c >= float(np.median(src_c[unclipped])))
+    ref_a = float(np.median(src_lab[..., 1][vivid]))
+    ref_b = float(np.median(src_lab[..., 2][vivid]))
+    ref_c = float(np.hypot(ref_a, ref_b))
+    if ref_c < 24.0:
+        return out_lab, None
+    ux, uy = ref_a / ref_c, ref_b / ref_c
+    # Signed chroma deficit along the reference hue direction; on warm red/orange
+    # frames (ref_a > 15) also require lost redness (ref_a - src_a) so R-clipped
+    # yellow-green collapse is restored without ever desaturating vivid metal.
+    proj_c = src_lab[..., 1] * ux + src_lab[..., 2] * uy
+    deficit = ref_c - proj_c
+    if ref_a > 15.0:
+        deficit = np.minimum(deficit, ref_a - src_lab[..., 1])
+    t_clip = np.clip((max_rgb - 240.0) / 13.0, 0.0, 1.0)
+    w_clip = t_clip * t_clip * (3.0 - 2.0 * t_clip)
+    t_chr = np.clip((src_c - 12.0) / 12.0, 0.0, 1.0)
+    w_chr = t_chr * t_chr * (3.0 - 2.0 * t_chr)
+    darkened = src_lab[..., 0] - out_lab[..., 0]
+    t_dark = np.clip((darkened - 0.5) / 3.0, 0.0, 1.0)
+    w_dark = t_dark * t_dark * (3.0 - 2.0 * t_dark)
+    t_def = np.clip((deficit - 2.0) / 6.0, 0.0, 1.0)
+    w_def = t_def * t_def * (3.0 - 2.0 * t_def)
+    raw_weight = w_clip * w_chr * w_dark * w_def * main_mask.astype(float)
+    if not np.any(raw_weight > 1e-4):
+        return out_lab, None
+    weight = gaussian(raw_weight, 2.0) * main_mask
+    active = main_mask & (weight > 1e-3) & (deficit > 1.0)
+    if not active.any():
+        return out_lab, None
+    desired = out_lab[active].copy()
+    w_act = weight[active]
+    desired[:, 1] = desired[:, 1] + w_act * (ref_a - desired[:, 1])
+    desired[:, 2] = desired[:, 2] + w_act * (ref_b - desired[:, 2])
+    resolved, limited = bounded_lab_offset(out_lab[active], desired)
+    result = out_lab.copy()
+    result[active] = resolved
+    changed = int(np.count_nonzero(np.any(np.abs(resolved - out_lab[active]) > 1e-4, axis=1)))
+    return result, dict(
+        method='clipped_highlight_chroma_at_fixed_L_v2',
+        reference_ab=[round(ref_a, 2), round(ref_b, 2)],
+        active_pixels=int(active.sum()),
+        changed_pixels=changed,
+        gamut_limited_pixels=int(limited),
+    )
+
+
 def gamut_safe_lab(source, proposed, *, max_hue_shift_deg=None,
                    hue_min_chroma=22.0, hue_min_lightness=55.0):
     """Project proposed Lab displacements into sRGB without single-channel hue-clipping.
@@ -1054,8 +1127,14 @@ def process_view(item, target, defaults):
         if audit_rail:
             from phone_texture.lighting_spot_review import side_rail
             rail_review = side_rail(lab, out_lab, rail_ceiling, src[...,3], domain_masks['main_surface'])
+        clipped_highlight_chroma = None
+        if item.get('name') in ('left', 'right', 'top', 'bottom') and 'main_surface' in domain_masks:
+            out_lab, clipped_highlight_chroma = restore_clipped_highlight_chroma(
+                src, lab, out_lab, domain_masks['main_surface'])
     elif any('gamut_continuity_step_L' in domain for domain in item['domains']):
         raise ValueError('Gamut continuity requires source_lightness')
+    else:
+        clipped_highlight_chroma = None
     rear_shadow=item.get('rear_shadow_notice')
     if item.get('rear_shadow_correction'):
         from phone_texture.rear_shadow import InsufficientRearShadowEvidence, correction, guard_secondary_arcs
@@ -1167,7 +1246,7 @@ def process_view(item, target, defaults):
     return dst, allowed_union, protect, {'source':str(path),'source_sha256':before_hash,
         'size':[w,h], 'domains':domains, 'color_mode':mode,
         'gamut_limited_pixels':gamut_limited,'correction_blends':blends,'rear_shadow_correction':rear_shadow,'camera_metal':camera_metal,
-        'gamut_continuity':gamut_continuity,'quantization_continuity':quantization,'rail_spot_review':rail_review,'rear_rim_spots':rim_spots,
+        'gamut_continuity':gamut_continuity,'quantization_continuity':quantization,'rail_spot_review':rail_review,'clipped_highlight_chroma':clipped_highlight_chroma,'rear_rim_spots':rim_spots,
         'required_editable_pixels':int(required.sum()),
         'required_editable_missing':0,
         'changed_pixels':int(np.any(dst != src,axis=-1).sum()),

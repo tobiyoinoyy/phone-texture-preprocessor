@@ -3,6 +3,7 @@
 A dark metal rim can be darker than the plastic antenna. Both edges then
 reverse polarity together; isolated per-column same-sign maxima are unsafe.
 """
+from itertools import combinations
 import numpy as np
 from scipy.ndimage import gaussian_filter1d, label, median_filter
 
@@ -203,7 +204,7 @@ def _windowed_edge_guide(colors, alpha, x, center, pair, idx):
         y=row-r+k-line[k]/rise
         if abs(y-row)<=r-2:
             xs.append(cols.mean());positions.append(y)
-    if len(xs)<7 or abs(np.median(positions)-row)>2.5:
+    if len(xs)<6 or abs(np.median(positions)-row)>2.5:
         raise ValueError('Independent metal windows do not confirm the source boundary')
     xs=np.asarray(xs);positions=np.asarray(positions)
     good=np.ones(len(xs),dtype=bool)
@@ -221,6 +222,32 @@ def _windowed_edge_guide(colors, alpha, x, center, pair, idx):
         if max(errors)<=1.5 and np.ptp(xs[good])>=.4*len(x):
             return np.interp(x,xs[good],positions[good])
         good[np.flatnonzero(good)[int(np.argmax(errors))]]=False
+    # A localized surface scuff can corrupt up to a third of the central strip
+    # while leaving >=6 disjoint metal windows on a tight straight line. This
+    # guide only aims the +/-3px search; every column still requires full-width
+    # native paired-edge verification below.
+    for size in range(len(xs),5,-1):
+        best=None
+        for subset in combinations(range(len(xs)),size):
+            idx=list(subset)
+            sx=xs[idx];sy=positions[idx]
+            if np.ptp(sx)<.3*len(x) or np.ptp(sy)>2.5 or abs(float(np.median(sy))-row)>1.5:
+                continue
+            errors=[]
+            for j in range(size):
+                keep=[m for m in range(size) if m!=j]
+                model=np.polyfit(sx[keep],sy[keep],1)
+                errors.append(abs(np.polyval(model,sx[j])-sy[j]))
+            worst=max(errors)
+            if worst<=1.:
+                candidate=(worst,abs(float(np.median(sy))-row),idx)
+                if best is None or candidate<best:
+                    best=candidate
+        if best is not None:
+            idx=best[2]
+            return np.interp(x,xs[idx],positions[idx])
+    if len(xs)<7:
+        raise ValueError('Independent metal windows do not confirm the source boundary')
     raise ValueError('Metal-window contour fails withheld source observations')
 
 

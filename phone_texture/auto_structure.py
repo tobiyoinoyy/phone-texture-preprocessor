@@ -58,7 +58,7 @@ def antenna_rows(image,x_range,expected_width=None,require_full_span=False):
         from .antenna_material import trace_boundaries
         for band,pairs in enumerate(ranked):
             rejected=[];first_error=None;weak=None
-            for score,lo,hi in pairs:
+            for idx,(score,lo,hi) in enumerate(pairs):
                 candidate=result.copy();candidate[2*band:2*band+2]=[lo,hi]
                 try:_,gate_proof=trace_boundaries(image,candidate,bands=(band,),recover_center=False)
                 except ValueError as exc:
@@ -71,6 +71,22 @@ def antenna_rows(image,x_range,expected_width=None,require_full_span=False):
                     if weak is None:weak=(score,lo,hi,candidate)
                     rejected.append(dict(rows=[lo,hi],reason='endpoint_shape_weak_deferred'))
                     continue
+                if idx>0:
+                    # Before accepting a lower-ranked candidate (such as a wide
+                    # endcap reflection), verify whether the #1 dominant central
+                    # strip itself cleanly satisfies full-width recovery without
+                    # weak endpoints. A narrow button cap still fails endpoint
+                    # checks under recover_center=True and falls through here.
+                    d_score,d_lo,d_hi=pairs[0]
+                    if max(abs(lo-d_lo),abs(hi-d_hi))>2.5:
+                        d_cand=result.copy();d_cand[2*band:2*band+2]=[d_lo,d_hi]
+                        try:
+                            _,d_proof=trace_boundaries(image,d_cand,bands=(band,),recover_center=True)
+                        except ValueError:
+                            d_proof=None
+                        if d_proof is not None and not d_proof['endpoint_shape_review_required']:
+                            score,lo,hi,candidate=d_score,d_lo,d_hi,d_cand
+                            recovered_center=True
                 break
             else:
                 chosen_recovered=None

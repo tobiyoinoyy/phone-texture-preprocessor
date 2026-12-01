@@ -76,3 +76,56 @@ def test_normal_auto_scope_rejects_a_narrow_endpoint_block(tmp_path):
     Image.fromarray(result).save(output)
     with pytest.raises(ValueError,match='antenna_1_left_metal'):
         lighting_review.measure_local(scope,path,output,allowed,paper)
+
+
+def test_localized_scuff_inside_one_third_of_antenna_recovers_true_boundary():
+    """A localized bright scuff inside <=1/3 of the central strip must not break
+    the windowed search guide when >=6 disjoint metal windows stay linear and
+    every column still passes full-width native paired-edge verification."""
+    from scipy.ndimage import gaussian_filter1d
+    from phone_texture.antenna_material import _windowed_edge_guide
+
+    h, w = 1000, 120
+    a = np.full((h, w, 4), 255, np.uint8)
+    a[..., :3] = [78, 96, 124]  # Deep blue anodized metal rail.
+    a[85:106, :, :3] = [66, 76, 94]
+    a[890:911, :, :3] = [66, 76, 94]
+    # Bright scuff inside the right third of center (windows 6..8, x=71..96):
+    # windows 6..7 shift up onto the scuff and window 8 gets a double crossing,
+    # while the true lower boundary at y=911 still has native contrast vs metal.
+    a[905:909, 71:88, :3] = [88, 102, 126]
+    a[905:909, 88:96, :3] = [115, 128, 150]
+    # Slight 1px droop on windows 4..5 so naive degree-2 LOO pruning would drop
+    # clean windows and keep scuff outliers; linear subset search recovers [0..5].
+    a[911:912, 56:71, :3] = [66, 76, 94]
+    before = a.copy()
+
+    # Directly verify _windowed_edge_guide recovers the true ~911 edge (not 905).
+    x = np.arange(w)
+    center = (x >= int(w * 0.2)) & (x < int(w * 0.8))
+    rgb = gaussian_filter1d(a[..., :3].astype(float), 1.0, axis=0)
+    guide = _windowed_edge_guide(rgb, a[..., 3], x, center, np.array([890.0, 911.0]), 1)
+    assert abs(float(np.median(guide[center])) - 911.0) <= 1.5
+    assert np.min(guide) > 909.5
+
+    im = Image.fromarray(a)
+    rows, _, _ = auto_structure.antenna_rows(im, [48, 72], require_full_span=True)
+    lines, proof = trace_boundaries(im, rows)
+    assert np.max(abs(lines[2] - 889.5)) < 2.0
+    assert np.max(abs(lines[3] - 910.5)) < 2.0
+    assert proof['bands'][1]['supported_columns'] >= int(w * 0.85)
+    np.testing.assert_array_equal(a, before)
+
+
+def test_erased_one_third_span_of_antenna_still_fails_closed():
+    """When a third of the central strip is truly erased (no native edge left),
+    the linear guide fallback must never bypass the opaque-gap rejection."""
+    h, w = 1000, 120
+    a = np.full((h, w, 4), 255, np.uint8)
+    a[..., :3] = [78, 96, 124]
+    a[85:106, :, :3] = [66, 76, 94]
+    a[890:911, :, :3] = [66, 76, 94]
+    # Completely erase 26 columns (>12% of w=120) back to plain metal.
+    a[885:916, 68:94, :3] = [78, 96, 124]
+    with pytest.raises(ValueError, match='Unresolved opaque antenna span|Insufficient|Metal-window|Independent metal windows'):
+        trace_boundaries(Image.fromarray(a), [85, 106, 890, 911])

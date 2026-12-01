@@ -532,3 +532,96 @@ def test_top_frame_isolated_white_ding_does_not_create_dark_diamond_halo(tmp_pat
     near_lift = float(np.median(dL[34:41, 249:254]))
     assert far_lift - near_lift < 1.0
     assert proof["gamut_continuity"][0]["seed_quantile"] == 15.0
+
+
+def test_alg01_restore_clipped_highlight_chroma_prevents_olive_green_collapse():
+    from phone_texture.lighting import engine
+
+    eng = engine("aluminum")
+    h, w = 80, 300
+    # Unclipped orange aluminum metal [217, 107, 86] + camera R-clipped highlight [253, 170, 134]
+    src = np.full((h, w, 4), [217, 107, 86, 255], dtype=np.uint8)
+    src[:, 180:260, :3] = [253, 170, 134]
+    mask = np.ones((h, w), dtype=bool)
+    src_lab = eng.rgb_to_lab(src[..., :3])
+    # Simulate source_lightness darkening the highlight by -6.5 L* while freezing clipped a*/b*
+    out_lab = src_lab.copy()
+    out_lab[:, 180:260, 0] -= 6.5
+    before_rgb = eng.lab_to_rgb(out_lab)
+    # Without fix: R drops to ~233 while G stays ~153 (R-G collapses from ~110 to <=80, olive-green!)
+    assert int(before_rgb[40, 220, 0]) - int(before_rgb[40, 220, 1]) <= 80
+
+    restored_lab, proof = eng.restore_clipped_highlight_chroma(src, src_lab, out_lab, mask)
+    assert proof is not None and proof["changed_pixels"] > 0
+    # L* continuity must be preserved identically!
+    np.testing.assert_allclose(restored_lab[..., 0], out_lab[..., 0], atol=1e-6)
+    # Unclipped region must remain untouched!
+    np.testing.assert_allclose(restored_lab[:, :160], out_lab[:, :160], atol=1e-6)
+    # Restored highlight recovers orange chroma (a* rises strongly and R-G > 100)
+    after_rgb = eng.lab_to_rgb(restored_lab)
+    assert int(after_rgb[40, 220, 0]) - int(after_rgb[40, 220, 1]) > 100
+    assert float(restored_lab[40, 220, 1]) > float(out_lab[40, 220, 1]) + 10.0
+
+    # Neutral silver frame (ref_c < 24) must be skipped untouched!
+    silver = np.full((h, w, 4), [200, 202, 205, 255], dtype=np.uint8)
+    silver[:, 180:260, :3] = [252, 252, 253]
+    s_lab = eng.rgb_to_lab(silver[..., :3])
+    s_out = s_lab.copy(); s_out[:, 180:260, 0] -= 5.0
+    s_res, s_proof = eng.restore_clipped_highlight_chroma(silver, s_lab, s_out, mask)
+    assert s_proof is None
+    np.testing.assert_array_equal(s_res, s_out)
+
+    # Non-desaturation guard 1: uniformly bright vivid orange body (R>=245) whose
+    # only unclipped pixels are dark desaturated bevel shadows (L*<45) must NOT
+    # be pulled down toward shadow chroma!
+    bright_face = np.full((h, w, 4), [248, 128, 86, 255], dtype=np.uint8)
+    bright_face[:8, :, :3] = [105, 62, 52]  # Dark bevel shadow L*~34
+    bf_lab = eng.rgb_to_lab(bright_face[..., :3])
+    bf_out = bf_lab.copy(); bf_out[8:, :, 0] -= 4.0
+    bf_res, bf_proof = eng.restore_clipped_highlight_chroma(bright_face, bf_lab, bf_out, mask)
+    assert bf_proof is None
+    np.testing.assert_array_equal(bf_res, bf_out)
+
+    # Non-desaturation guard 2: undarkened clipped highlight (out_L >= src_L)
+    # and already-vivid orange highlight (src_a >= ref_a) must stay untouched!
+    undark_res, undark_proof = eng.restore_clipped_highlight_chroma(src, src_lab, src_lab.copy(), mask)
+    assert undark_proof is None
+    np.testing.assert_array_equal(undark_res, src_lab)
+    vivid_src = np.full((h, w, 4), [217, 115, 92, 255], dtype=np.uint8)
+    vivid_src[:, 180:260, :3] = [252, 118, 82]  # Higher a* than unclipped ref
+    v_lab = eng.rgb_to_lab(vivid_src[..., :3])
+    v_out = v_lab.copy(); v_out[:, 180:260, 0] -= 5.0
+    v_res, v_proof = eng.restore_clipped_highlight_chroma(vivid_src, v_lab, v_out, mask)
+    assert v_proof is None
+    np.testing.assert_array_equal(v_res, v_out)
+
+
+def test_alg02_antenna_rows_prefers_clean_recovered_dominant_over_wide_lower_candidate(monkeypatch):
+    from phone_texture import antenna_material, auto_structure
+
+    h, w = 2100, 120
+    a = np.full((h, w, 4), 255, dtype=np.uint8)
+    a[..., :3] = 175
+    a[168:188, :, :3] = 120    # Real band 0 (width 20)
+    a[1925:1945, :, :3] = 120  # Real band 1 (width 20, dominant #1)
+    a[1967:2015, :, :3] = 152  # Wider lower reflection (width 48, lower-ranked score)
+
+    orig_trace = antenna_material.trace_boundaries
+
+    def fake_trace(image, rows, bands=(0, 1), *, recover_center=True, **kw):
+        if bands == (1,):
+            lo, hi = int(rows[2]), int(rows[3])
+            if abs(lo - 1925) <= 3 and abs(hi - 1945) <= 3:
+                if not recover_center:
+                    raise ValueError("Unstable central antenna contour")
+                return np.zeros((2, w)), dict(endpoint_shape_review_required=False, endpoint_shape_weak=[])
+            if abs(lo - 1967) <= 3 and abs(hi - 2015) <= 3:
+                # Wide reflection passes rc=False cleanly, mimicking pmax_row34 left!
+                return np.zeros((2, w)), dict(endpoint_shape_review_required=False, endpoint_shape_weak=[])
+            raise ValueError("Insufficient central paired antenna support")
+        return orig_trace(image, rows, bands=bands, recover_center=recover_center, **kw)
+
+    monkeypatch.setattr(antenna_material, "trace_boundaries", fake_trace)
+    rows, _, _ = auto_structure.antenna_rows(Image.fromarray(a), [48, 72], require_full_span=True)
+    assert abs(rows[0] - 168) <= 2 and abs(rows[1] - 188) <= 2
+    assert abs(rows[2] - 1925) <= 2 and abs(rows[3] - 1945) <= 2
