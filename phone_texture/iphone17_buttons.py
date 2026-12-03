@@ -15,8 +15,10 @@ class SourceEvidenceError(ValueError):
 def _edge_track(a,edge,level):
     alpha=a[...,3].astype(float)/255
     if edge=='right':alpha=alpha[:,::-1]
-    h=len(alpha);idx=np.argmax(alpha>=level,axis=1)
-    before=alpha[np.arange(h),np.maximum(0,idx-1)];after=alpha[np.arange(h),idx]
+    h=len(alpha)
+    idx=np.argmax(alpha>=level,axis=1)
+    before=alpha[np.arange(h),np.maximum(0,idx-1)]
+    after=alpha[np.arange(h),idx]
     return -(idx-1+(level-before)/np.maximum(.001,after-before))
 
 
@@ -28,14 +30,19 @@ def _rear_buttons(image,side,rail_window=0, optical_tracks=None, *, skip_shallow
     signal in the exposed metal must also differ from the neighbouring rail.
     Flush camera control and SIM are deliberately outside this detector.
     """
-    a=np.asarray(image.convert('RGBA'));h,w=a.shape[:2]
-    edge={'left':'right','right':'left'}[side];expected=3 if side=='left' else 1
-    lo,hi=round(h*.146),round(h*.559);scale=w/988
-    all_tracks=[];profiles=[]
+    a=np.asarray(image.convert('RGBA'))
+    h,w=a.shape[:2]
+    edge={'left':'right','right':'left'}[side]
+    expected=3 if side=='left' else 1
+    lo,hi=round(h*.146),round(h*.559)
+    scale=w/988
+    all_tracks=[]
+    profiles=[]
     for index,level in enumerate((.35,.5,.65)):
         raw = _edge_track(a,edge,level) if optical_tracks is None else optical_tracks[index]
         track=ndimage.gaussian_filter1d(raw,1.)
-        ys=np.arange(lo,hi);coef=np.polyfit(ys,track[ys],2)
+        ys=np.arange(lo,hi)
+        coef=np.polyfit(ys,track[ys],2)
         for _ in range(15):
             delta=track[ys]-np.polyval(coef,ys)
             coef=np.polyfit(ys,track[ys],2,w=np.where(delta>0,.1,1.))
@@ -45,8 +52,11 @@ def _rear_buttons(image,side,rail_window=0, optical_tracks=None, *, skip_shallow
             # The final shoulders still use the bare rail on each side.
             base = ndimage.grey_opening(track, size=round(h*rail_window))
         res=track-base
-        mask=res>scale;mask[:lo]=False;mask[hi:]=False
-        labs,n=ndimage.label(mask);found=[]
+        mask=res>scale
+        mask[:lo]=False
+        mask[hi:]=False
+        labs,n=ndimage.label(mask)
+        found=[]
         for label in range(1,n+1):
             iy=np.flatnonzero(labs==label)
             if len(iy)<h*.025 or len(iy)>h*.15 or iy[0]<=lo or iy[-1]>=hi-1:continue
@@ -62,7 +72,8 @@ def _rear_buttons(image,side,rail_window=0, optical_tracks=None, *, skip_shallow
                     continue
                 raise ValueError('Rear button protrusion is too weak')
             threshold=max(.75*scale,.25*peak)
-            region=np.arange(max(lo,start-12),min(hi,end+13));inds=region[local_res[region]>threshold]
+            region=np.arange(max(lo,start-12),min(hi,end+13))
+            inds=region[local_res[region]>threshold]
             # Contiguous component containing the independently found maximum.
             local_labels,_=ndimage.label(local_res[region]>threshold)
             label_at_peak=local_labels[np.argmax(local_res[region])]
@@ -73,16 +84,20 @@ def _rear_buttons(image,side,rail_window=0, optical_tracks=None, *, skip_shallow
             e0=e+(local_res[e]-threshold)/(local_res[e]-local_res[e+1])
             found.append([float(s0),float(e0)])
         if len(found)!=expected:raise ValueError(f'{side}: expected {expected} rear button protrusions, got {len(found)}')
-        all_tracks.append(found);profiles.append((base,res))
+        all_tracks.append(found)
+        profiles.append((base,res))
     readings=np.asarray(all_tracks)
     if np.max(np.ptp(readings,axis=0))>2.5:
         raise ValueError(f'Rear button boundaries disagree across independent alpha contours: {readings.tolist()}')
-    rows=np.median(readings,axis=0);base,res=profiles[1];proof=[]
+    rows=np.median(readings,axis=0)
+    base,res=profiles[1]
+    proof=[]
     gray=a[...,:3].mean(2)
     # RGB differences across the metal shoulder (not alpha-only acceptance).
     body=-base if edge=='left' else w-1+base
     for bounds in rows:
-        start,end=map(int,bounds);mid=np.arange(start+10,end-10)
+        start,end=map(int,bounds)
+        mid=np.arange(start+10,end-10)
         inward=body+(1.5*scale if edge=='left' else -1.5*scale)
         outward=body+(-1.5*scale if edge=='left' else 1.5*scale)
         inside=ndimage.map_coordinates(gray,[np.arange(h),inward],order=1)
@@ -113,9 +128,12 @@ def rear_buttons(image,side):
 
 
 def button_edges(image,boxes):
-    a=np.asarray(image.convert('RGBA'));g=a[...,:3].mean(2);rows=[]
+    a=np.asarray(image.convert('RGBA'))
+    g=a[...,:3].mean(2)
+    rows=[]
     for x0,y0,x1,y1 in boxes:
-        cx=(x0+x1)/2;half=max(2,(x1-x0)*.1)
+        cx=(x0+x1)/2
+        half=max(2,(x1-x0)*.1)
         sig=np.median(g[:,int(cx-half):int(cx+half)+1],axis=1)
         grad=np.gradient(ndimage.gaussian_filter1d(sig,.7))
         rows.append([gradient_peak(grad,y0,-1,8),gradient_peak(grad,y1-1,1,8)])
@@ -340,25 +358,36 @@ def _button_face_plane(image,boxes,sources,targets):
     return q,fitted,dict(inner_rows=inner.tolist(),held_out_error_px=residuals)
 
 def propose(back_path,side_path,side,geometry_report=None):
-    back=Image.open(back_path);im=Image.open(side_path);h,w=im.height,im.width
-    boxes=hardware(im,side);count=3 if side=='left' else 1
-    refs=source_bound_buttons(back_path,back,side,geometry_report);targets=(np.asarray(refs['rows'])+.5)/back.height*h-.5
+    back=Image.open(back_path)
+    im=Image.open(side_path)
+    h,w=im.height,im.width
+    boxes=hardware(im,side)
+    count=3 if side=='left' else 1
+    refs=source_bound_buttons(back_path,back,side,geometry_report)
+    targets=(np.asarray(refs['rows'])+.5)/back.height*h-.5
     sources=button_edges(im,boxes[:count])
     if np.max(abs(targets-sources))>h*.06:raise ValueError('Button correction exceeds independently supported correspondence')
     ratios=np.diff(targets,axis=1)/np.diff(sources,axis=1)
     if np.any((ratios<.75)|(ratios>1.25)):raise ValueError('Button length change is inconsistent with rear protrusion')
-    union_lo=np.minimum(sources[:,0],targets[:,0]);union_hi=np.maximum(sources[:,1],targets[:,1])
-    pad=max(24,int(h*.025));boundaries=[union_lo[0]-pad]
+    union_lo=np.minimum(sources[:,0],targets[:,0])
+    union_hi=np.maximum(sources[:,1],targets[:,1])
+    pad=max(24,int(h*.025))
+    boundaries=[union_lo[0]-pad]
     for i in range(count-1):boundaries.append((union_hi[i]+union_lo[i+1])/2)
     boundaries.append(union_hi[-1]+pad)
     locked_boxes=boxes[count:]
     if locked_boxes and boundaries[-1]>=min(b[1] for b in locked_boxes)-8:
         raise ValueError('Button correction would reach the camera control or SIM tray')
-    src=[];dst=[]
+    src=[]
+    dst=[]
     for i in range(count):
-        if i==0:src.append(boundaries[i]);dst.append(boundaries[i])
-        src.extend(sources[i]);dst.extend(targets[i])
-        src.append(boundaries[i+1]);dst.append(boundaries[i+1])
+        if i==0:
+            src.append(boundaries[i])
+            dst.append(boundaries[i])
+        src.extend(sources[i])
+        dst.extend(targets[i])
+        src.append(boundaries[i+1])
+        dst.append(boundaries[i+1])
     if min(np.diff(src))<3 or min(np.diff(dst))<3:
         # The middle metal moves under the shared button-plane fit. Source
         # and destination gaps may both be intact but at different heights.
@@ -368,7 +397,8 @@ def propose(back_path,side_path,side,geometry_report=None):
             dst[j]=float((targets[i,1]+targets[i+1,0])/2)
         if min(np.diff(src))<3 or min(np.diff(dst))<3:
             raise ValueError('Button correction leaves no safe metal gap')
-    sn=sources.ravel()/h;tn=targets.ravel()/h
+    sn=sources.ravel()/h
+    tn=targets.ravel()/h
     if count>=2:
         q=np.linalg.lstsq(np.c_[sn,np.ones(len(sn)),-tn*sn],tn,rcond=None)[0]
         mode='shared_projective_with_small_smooth_landmark_residual'
@@ -391,20 +421,26 @@ def propose(back_path,side_path,side,geometry_report=None):
 
 
 def apply(image,cfg):
-    a=np.asarray(image.convert('RGBA'));h,w=a.shape[:2]
+    a=np.asarray(image.convert('RGBA'))
+    h,w=a.shape[:2]
     expected_edge={'left':'right','right':'left'}[cfg['side']]
     if cfg['rear_detection']['rear_image_edge']!=expected_edge:raise ValueError('Wrong rear edge for button targets')
     targets=(np.asarray(cfg['rear_detection']['rows'])+.5)/cfg['back_size'][1]*h-.5
     if not np.allclose(targets,cfg['target_rows']):raise ValueError('Buttons are not referenced to current rear image')
-    q=np.asarray(cfg['perspective_coefficients']);src=np.asarray(cfg['source_rows']).ravel()
-    target_flat=targets.ravel();lo,hi=cfg['allowed_rows']
+    q=np.asarray(cfg['perspective_coefficients'])
+    src=np.asarray(cfg['source_rows']).ravel()
+    target_flat=targets.ravel()
+    lo,hi=cfg['allowed_rows']
     moved=cfg['source_boxes'][:len(targets)]
-    x0=min(box[0] for box in moved);x1=max(box[2] for box in moved)
+    x0=min(box[0] for box in moved)
+    x1=max(box[2] for box in moved)
     xweight=np.interp(np.arange(w),[0,max(1,x0-16),x0-5,x1+5,min(w-2,x1+16),w-1],[0,0,1,1,0,0])
-    yy,xx=np.mgrid[:h,:w].astype(float);yn=np.arange(h)/h
+    yy,xx=np.mgrid[:h,:w].astype(float)
+    yn=np.arange(h)/h
     inv=(q[1]-yn)/(q[2]*yn-q[0])*h
     inv_at=(q[1]-target_flat/h)/(q[2]*target_flat/h-q[0])*h
-    landmark_residual=src-inv_at;correction=np.zeros_like(src)
+    landmark_residual=src-inv_at
+    correction=np.zeros_like(src)
     # Smoothly attach the local perspective plane to the locked body features.
     for attempt in range(5):
         residual=PchipInterpolator(target_flat,landmark_residual+correction,extrapolate=True)(np.clip(np.arange(h),target_flat[0],target_flat[-1]))
@@ -421,10 +457,12 @@ def apply(image,cfg):
                 break
         else:
             raise ValueError(f'Perspective transition folds or excessively stretches the source: {derivative.min()}, {derivative.max()}')
-        ref=float(np.mean(src));cx=float(np.mean([x0,x1]))
+        ref=float(np.mean(src))
+        cx=float(np.mean([x0,x1]))
         perspective_x=(q[2]*sy/h+1)/(q[2]*ref/h+1)
         sx=xx+influence*(xx-cx)*(perspective_x-1)
-        out=_sample_xy(image,sx,sy);b=np.asarray(out)
+        out=_sample_xy(image,sx,sy)
+        b=np.asarray(out)
         actual=hardware(out,cfg['side'])[:len(targets)]
         measured=button_edges(out,actual)
         error=(measured-targets)*cfg['back_size'][1]/h
@@ -445,8 +483,10 @@ def apply(image,cfg):
         if not np.array_equal(a[y0:y1,x0:x1],b[y0:y1,x0:x1]):raise ValueError('Camera control or SIM changed')
     if np.any((a[...,3]>=240)&(b[...,3]<128)):raise ValueError('Button alignment lost opaque body pixels')
     actual=hardware(out,cfg['side'])[:len(targets)]
-    measured=button_edges(out,actual);error=(measured-targets)*cfg['back_size'][1]/h
-    centers=error.mean(1);lengths=error[:,1]-error[:,0]
+    measured=button_edges(out,actual)
+    error=(measured-targets)*cfg['back_size'][1]/h
+    centers=error.mean(1)
+    lengths=error[:,1]-error[:,0]
     if np.max(abs(error))>1.5 or np.max(abs(lengths))>2:
         raise ValueError(f'Final complete button contour does not match rear endpoints/length: {measured.tolist()} vs {targets.tolist()} errors {error.tolist()}')
     return out,dict(side=cfg['side'],rear_image_edge=expected_edge,reference='current_back_protrusions',
@@ -481,13 +521,18 @@ def _retain_interior_coverage(source, rendered, xx, yy, sx, sy):
 
 def _sample_xy(image,x,y):
     """Premultiplied bilinear source sampling, with identity pixels byte-locked."""
-    a=np.asarray(image.convert('RGBA'));h,w=a.shape[:2]
+    a=np.asarray(image.convert('RGBA'))
+    h,w=a.shape[:2]
     if x.min() < -1e-6 or x.max()>w-1+1e-6 or y.min() < -1e-6 or y.max()>h-1+1e-6:
         raise ValueError('Perspective alignment requests unobserved pixels')
-    xf=np.floor(x).astype(int);yf=np.floor(y).astype(int)
-    x1=np.minimum(xf+1,w-1);y1=np.minimum(yf+1,h-1)
-    tx=(x-xf)[...,None];ty=(y-yf)[...,None]
-    pre=a.astype(float);pre[...,:3]*=pre[...,3:]/255
+    xf=np.floor(x).astype(int)
+    yf=np.floor(y).astype(int)
+    x1=np.minimum(xf+1,w-1)
+    y1=np.minimum(yf+1,h-1)
+    tx=(x-xf)[...,None]
+    ty=(y-yf)[...,None]
+    pre=a.astype(float)
+    pre[...,:3]*=pre[...,3:]/255
     v=(pre[yf,xf]*(1-tx)+pre[yf,x1]*tx)*(1-ty)+(pre[y1,xf]*(1-tx)+pre[y1,x1]*tx)*ty
     v[...,:3]=np.divide(v[...,:3]*255,v[...,3:],out=np.zeros_like(v[...,:3]),where=v[...,3:]>0)
     result=np.clip(np.rint(v),0,255).astype('uint8')
@@ -498,7 +543,8 @@ def _sample_xy(image,x,y):
 
 def validate(check):
     count=3 if check['side']=='left' else 1
-    errors=np.asarray(check.get('endpoint_error_rear_px',[]));lengths=np.asarray(check.get('length_error_rear_px',[]))
+    errors=np.asarray(check.get('endpoint_error_rear_px',[]))
+    lengths=np.asarray(check.get('length_error_rear_px',[]))
     expected_edge={'left':'right','right':'left'}[check['side']]
     if check.get('rear_image_edge')!=expected_edge or errors.shape!=(count,2) or lengths.shape!=(count,):
         raise ValueError('Every physical button needs its own rear reference and complete edge checks')
@@ -519,7 +565,9 @@ def publish_revision(work,review_path,output):
     """Recompute the source-bound partial revision before releasing six PNGs."""
     import shutil
     from . import workspace as ws,pipeline
-    work,output=Path(work),Path(output);r=ws.read(work/'revision.json');review=ws.read(review_path)
+    work,output=Path(work),Path(output)
+    r=ws.read(work/'revision.json')
+    review=ws.read(review_path)
     if review.get('report_sha256')!=ws.sha(work/'revision.json') or not review.get('reviewer'):
         raise ValueError('Button review is missing or stale')
     if review.get('checked_buttons')!=['left_1','left_2','left_3','right_1']:
@@ -531,15 +579,19 @@ def publish_revision(work,review_path,output):
     if ws.sha(back)!=r['reference_back']['sha256']:raise ValueError('Rear reference changed')
     candidate=Path(r['candidate'])
     for face,item in r['baseline'].items():
-        source=Path(item['path']);dest=candidate/(face+'.png')
+        source=Path(item['path'])
+        dest=candidate/(face+'.png')
         if ws.sha(source)!=item['sha256'] or ws.sha(dest)!=r['final_sha256'][face]:
             raise ValueError('Button baseline or final image changed')
         if face in ('left','right'):
-            cfg=propose(back,source,face);expected,check=apply(Image.open(source),cfg);validate(check)
+            cfg=propose(back,source,face)
+            expected,check=apply(Image.open(source),cfg)
+            validate(check)
             if not np.array_equal(np.asarray(expected),np.asarray(Image.open(dest).convert('RGBA'))):
                 raise ValueError('Button image differs from the reviewed deterministic perspective correction')
         elif ws.sha(source)!=ws.sha(dest):raise ValueError('Button revision changed another face')
-    pipeline.fresh(output);output.mkdir(parents=True)
+    pipeline.fresh(output)
+    output.mkdir(parents=True)
     for face in pipeline.FACES:shutil.copy2(candidate/(face+'.png'),output/(face+'.png'))
     ws.save(work/'delivery.json',dict(output=str(output),final_sha256=r['final_sha256'],model_uv_verified=False,
         review_sha256=ws.sha(Path(review_path)),method='source_pixel_perspective_button_revision'))

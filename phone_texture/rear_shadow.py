@@ -20,10 +20,12 @@ def _smoothstep(t):
 
 
 def _polar(ellipse):
-    cx,cy,aa,bb,angle=ellipse;radius=(aa+bb)/4
+    cx,cy,aa,bb,angle=ellipse
+    radius=(aa+bb)/4
     rho=np.arange(.98,1.90,.5/radius)
     theta=np.arange(ANGLES)*2*np.pi/ANGLES
-    u=np.cos(theta)[:,None]*rho*aa/2;v=np.sin(theta)[:,None]*rho*bb/2
+    u=np.cos(theta)[:,None]*rho*aa/2
+    v=np.sin(theta)[:,None]*rho*bb/2
     phi=np.deg2rad(angle)
     return rho,cx+np.cos(phi)*u-np.sin(phi)*v,cy+np.sin(phi)*u+np.cos(phi)*v
 
@@ -36,21 +38,29 @@ def _plateau_core(L):
     This source-fitted rounded plateau limits an EXTRA operation; it never crops pixels
     or removes any area from the ordinary material's editable coverage.
     """
-    h,w=L.shape;gy,gx=np.gradient(ndimage.gaussian_filter(L,1))
+    h,w=L.shape
+    gy,gx=np.gradient(ndimage.gaussian_filter(L,1))
     definitions=[('left',gx,.035,.085,.06,.24,True),
                  ('right',gx,.90,.97,.10,.20,True),
                  ('top',gy,.015,.05,.40,.65,False),
                  ('bottom',gy,.24,.29,.57,.80,False)]
-    edges={};proof={}
+    edges={}
+    proof={}
     for name,g,lo,hi,a,b,vertical in definitions:
-        size=w if vertical else h;along=h if vertical else w
+        size=w if vertical else h
+        along=h if vertical else w
         data=g[int(a*along):int(b*along),:] if vertical else g[:,int(a*along):int(b*along)].T
-        signal=np.median(data,axis=0);indices=np.arange(int(lo*size),int(hi*size))
+        signal=np.median(data,axis=0)
+        indices=np.arange(int(lo*size),int(hi*size))
         anchor=indices[np.argmax(abs(signal[indices]))]
-        positions=[];strength=[]
+        positions=[]
+        strength=[]
         for window in np.array_split(data,3):
-            s=np.median(window,axis=0);near=indices[abs(indices-anchor)<=4]
-            position=int(near[np.argmax(abs(s[near]))]);positions.append(position);strength.append(float(abs(s[position])))
+            s=np.median(window,axis=0)
+            near=indices[abs(indices-anchor)<=4]
+            position=int(near[np.argmax(abs(s[near]))])
+            positions.append(position)
+            strength.append(float(abs(s[position])))
         strict_ok=min(strength)>=1.2 and np.ptp(positions)<=4
         # On dark top rims or ultra-bright silver bottom bevels, one edge window
         # can dip slightly below 1.2 L/px even when all three windows lock onto
@@ -64,12 +74,15 @@ def _plateau_core(L):
         edges[name]=max(positions)+6 if name in ('left','top') else min(positions)-6
         proof[name]=dict(positions=positions,strengths=strength)
     bounds=[edges['left']-6,edges['top']-6,edges['right']+6,edges['bottom']+6]
-    left,top,right,bottom=bounds;angles=np.linspace(.15,np.pi/2-.15,100)
+    left,top,right,bottom=bounds
+    angles=np.linspace(.15,np.pi/2-.15,100)
     corners=[]
     for x,y,sx,sy in [(left,top,1,1),(right,top,-1,1),(left,bottom,1,-1),(right,bottom,-1,-1)]:
-        radii=np.arange(int(w*.025),int(w*.20));scores=[]
+        radii=np.arange(int(w*.025),int(w*.20))
+        scores=[]
         for radius in radii:
-            X=x+sx*radius*(1-np.cos(angles));Y=y+sy*radius*(1-np.sin(angles))
+            X=x+sx*radius*(1-np.cos(angles))
+            Y=y+sy*radius*(1-np.sin(angles))
             normal=(ndimage.map_coordinates(gx,[Y,X],order=1)*np.cos(angles)
                     +sx*sy*ndimage.map_coordinates(gy,[Y,X],order=1)*np.sin(angles))
             scores.append(float(np.mean(abs(normal))))
@@ -102,10 +115,12 @@ def prepare(a, material, source_sha256, material_sha256):
     for i in disks:
         contour=cv2.findContours((labels==i).astype('uint8'),cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_NONE)[0][0]
         if len(contour)<30:raise InsufficientRearShadowEvidence('Rear shadow: insufficient lens contour')
-        (cx,cy),(aa,bb),angle=cv2.fitEllipse(contour);radius=(aa+bb)/4
+        (cx,cy),(aa,bb),angle=cv2.fitEllipse(contour)
+        radius=(aa+bb)/4
         if np.min(np.linalg.norm(consensus-[cx,cy],axis=1))>2.5:
             raise InsufficientRearShadowEvidence('Rear shadow: glass ellipse disagrees with source lens centre')
-        ellipse=[float(v) for v in (cx,cy,aa,bb,angle)];rho,X,Y=_polar(ellipse)
+        ellipse=[float(v) for v in (cx,cy,aa,bb,angle)]
+        rho,X,Y=_polar(ellipse)
         polar=ndimage.map_coordinates(L,[Y,X],order=1,mode='nearest')
         polar=ndimage.gaussian_filter(polar,(2,1.5),mode=('wrap','nearest'))
         gradient=np.gradient(polar,.5,axis=1)
@@ -116,11 +131,13 @@ def prepare(a, material, source_sha256, material_sha256):
         strength=-gradient[np.arange(ANGLES),edge]
         if np.percentile(strength,5)<2 or np.ptp(rho[edge])*radius>8:
             raise InsufficientRearShadowEvidence('Rear shadow: outer ring edge is not independently supported')
-        trough=[];rising_strength=[]
+        trough=[]
+        rising_strength=[]
         for k in range(ANGLES):
             interval=np.where((rho>rho[edge[k]]+.010)&(rho<rho[edge[k]]+.080))[0]
             exit_index=interval[np.argmax(gradient[k,interval])]
-            trough.append(rho[exit_index]);rising_strength.append(gradient[k,exit_index])
+            trough.append(rho[exit_index])
+            rising_strength.append(gradient[k,exit_index])
         if np.percentile(rising_strength,5)<1:
             raise InsufficientRearShadowEvidence('Rear shadow: outer ring exit lacks source edge evidence')
         trough=np.asarray(trough)
@@ -150,10 +167,12 @@ def prepare(a, material, source_sha256, material_sha256):
 
 def _reference_plane(values, reference, X, Y, ellipse, shape):
     """Fit surrounding flat-metal illumination; never extrapolate its hull."""
-    cx,cy,aa,bb,_=ellipse;radius=(aa+bb)/4
+    cx,cy,aa,bb,_=ellipse
+    radius=(aa+bb)/4
     if reference.sum()<300:raise InsufficientRearShadowEvidence('Rear shadow: insufficient independent surrounding metal reference')
     A=np.column_stack([np.ones(reference.sum()),(X[reference]-cx)/radius,(Y[reference]-cy)/radius])
-    B=values[reference];weight=np.ones(len(B))
+    B=values[reference]
+    weight=np.ones(len(B))
     for _ in range(5):
         coefficients,_,rank,_=np.linalg.lstsq(A*np.sqrt(weight[:,None]),B*np.sqrt(weight),rcond=None)
         if rank!=3:raise InsufficientRearShadowEvidence('Rear shadow: surrounding reference is not spatially independent')
@@ -166,8 +185,10 @@ def _reference_plane(values, reference, X, Y, ellipse, shape):
     quadrants=(points[:,0]>cx).astype(int)+2*(points[:,1]>cy)
     if np.count_nonzero(np.bincount(quadrants,minlength=4)>50)<3:
         raise InsufficientRearShadowEvidence('Rear shadow: surrounding reference lacks three-sided evidence')
-    hull=cv2.convexHull(np.rint(points).astype('int32'));mask=np.zeros(shape,'uint8')
-    cv2.fillConvexPoly(mask,hull,1);mask=ndimage.binary_erosion(mask>0,iterations=2)
+    hull=cv2.convexHull(np.rint(points).astype('int32'))
+    mask=np.zeros(shape,'uint8')
+    cv2.fillConvexPoly(mask,hull,1)
+    mask=ndimage.binary_erosion(mask>0,iterations=2)
     supported=ndimage.map_coordinates(mask.astype(float),[Y,X],order=0,mode='constant')>0
     target=coefficients[0]+coefficients[1]*(X-cx)/radius+coefficients[2]*(Y-cy)/radius
     return target,supported,dict(samples=int(reference.sum()),inlier_fraction=float(inliers.mean()),
@@ -181,14 +202,17 @@ def _ring_material(material, plan, yy, xx):
     core=(xx>=x0)&(xx<x1)&(yy>=y0)&(yy<y1)
     corners=plan['plateau_source_edges']['corners']
     for (x,y,sx,sy),entry in zip([(x0,y0,1,1),(x1,y0,-1,1),(x0,y1,1,-1),(x1,y1,-1,-1)],corners):
-        radius=entry['radius'];cx=x+sx*radius;cy=y+sy*radius
+        radius=entry['radius']
+        cx=x+sx*radius
+        cy=y+sy*radius
         quadrant=((xx-cx)*sx<0)&((yy-cy)*sy<0)
         core&=~quadrant|((xx-cx)**2+(yy-cy)**2<=radius*radius)
     material=material&ndimage.binary_erosion(core,iterations=6)
     # Every measured ring is excluded, including a neighbouring lens reached
     # by another lens's correction footprint.
     for lens in plan['lenses']:
-        cx,cy,aa,bb,angle=lens['ellipse'];phi=np.deg2rad(angle)
+        cx,cy,aa,bb,angle=lens['ellipse']
+        phi=np.deg2rad(angle)
         starts=np.asarray(lens.get('hardware_radii',lens['start_radii']))
         if starts.shape!=(ANGLES,) or not np.isfinite(starts).all() or np.any((starts<1)|(starts>1.4)):
             raise ValueError('Rear shadow: invalid measured ring boundary')
@@ -207,13 +231,15 @@ def correction(base_L, source_L, material, plan):
     h,w=material.shape
     if plan['source_size']!=[w,h] or len(plan['lenses'])!=3:
         raise ValueError('Rear shadow: geometry plan dimensions/lens count differ')
-    field=np.zeros_like(base_L);details=[]
+    field=np.zeros_like(base_L)
+    details=[]
     yy,xx=np.ogrid[:h,:w]
     material = _ring_material(material, plan, yy, xx)
     # Exclude all measured rings and projected neighbourhoods from references.
     reference_material=ndimage.binary_erosion(material,iterations=3)
     for lens in plan['lenses']:
-        cx,cy,aa,bb,angle=lens['ellipse'];phi=np.deg2rad(angle)
+        cx,cy,aa,bb,angle=lens['ellipse']
+        phi=np.deg2rad(angle)
         U=(np.cos(phi)*(xx-cx)+np.sin(phi)*(yy-cy))/(aa/2)
         V=(-np.sin(phi)*(xx-cx)+np.cos(phi)*(yy-cy))/(bb/2)
         reference_material&=(U*U+V*V)>(max(lens['start_radii'])+.24)**2
@@ -397,8 +423,11 @@ def _match_shadow_color(base_lab, source_lab, coords, reference_band, reference,
 
 def _lens_field(base_L, source_L, material, reference_material, method, lens, yy, xx):
     h,w = material.shape
-    cx,cy,aa,bb,angle=lens['ellipse'];radius=(aa+bb)/4;phi=np.deg2rad(angle)
-    rho,X,Y=_polar(lens['ellipse']);start=np.asarray(lens['start_radii'])[:,None]
+    cx,cy,aa,bb,angle=lens['ellipse']
+    radius=(aa+bb)/4
+    phi=np.deg2rad(angle)
+    rho,X,Y=_polar(lens['ellipse'])
+    start=np.asarray(lens['start_radii'])[:,None]
     values=ndimage.map_coordinates(base_L,[Y,X],order=1,mode='nearest')
     original=ndimage.map_coordinates(source_L,[Y,X],order=1,mode='nearest')
     valid=ndimage.map_coordinates(material.astype(float),[Y,X],order=0,mode='constant')>0
@@ -445,7 +474,8 @@ def _lens_field(base_L, source_L, material, reference_material, method, lens, yy
         joint_support=ndimage.gaussian_filter(aligned_valid.astype(float),(4,1),mode=('wrap','nearest'))
         smoothed=ndimage.gaussian_filter(aligned*aligned_valid,(4,1),mode=('wrap','nearest'))/np.maximum(joint_support,1e-9)
         observed=np.where(aligned_valid,smoothed,np.nan)
-        light_profile=np.zeros(len(offsets));variation=np.zeros(len(offsets))
+        light_profile=np.zeros(len(offsets))
+        variation=np.zeros(len(offsets))
         supported_profile=observed[:,reference_available]
         light_profile[reference_available]=np.nanpercentile(supported_profile,75,axis=0)
         variation[reference_available]=(np.nanpercentile(supported_profile,75,axis=0)
@@ -483,7 +513,8 @@ def _lens_field(base_L, source_L, material, reference_material, method, lens, yy
 
     U=(np.cos(phi)*(xx-cx)+np.sin(phi)*(yy-cy))/(aa/2)
     V=(-np.sin(phi)*(xx-cx)+np.cos(phi)*(yy-cy))/(bb/2)
-    R=np.sqrt(U*U+V*V);T=np.mod(np.arctan2(V,U),2*np.pi)
+    R=np.sqrt(U*U+V*V)
+    T=np.mod(np.arctan2(V,U),2*np.pi)
     # Angular wrap only. Radial out-of-range samples never wrap to the ring.
     rows=np.vstack([delta,delta[:1]])
     mapped=ndimage.map_coordinates(rows,[T/(2*np.pi)*ANGLES,(R-rho[0])/(rho[1]-rho[0])],order=1,mode='constant',cval=0)

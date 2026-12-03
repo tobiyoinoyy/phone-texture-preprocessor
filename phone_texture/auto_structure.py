@@ -21,10 +21,15 @@ def gray_signal(a,x_range):
 
 
 def antenna_rows(image,x_range,expected_width=None,require_full_span=False):
-    a=np.array(image.convert('RGBA'));h,w=a.shape[:2]
-    signal=gray_signal(a,x_range);g=np.gradient(gaussian_filter1d(signal,1.))
+    a=np.array(image.convert('RGBA'))
+    h,w=a.shape[:2]
+    signal=gray_signal(a,x_range)
+    g=np.gradient(gaussian_filter1d(signal,1.))
     peaks,_=find_peaks(np.abs(g),height=.5,distance=2)
-    result=[];signs=[];scores=[];ranked=[]
+    result=[]
+    signs=[]
+    scores=[]
+    ranked=[]
     for lower,upper in ((.025,.18),(.82,.975)):
         group=[int(p) for p in peaks if lower*h<p<upper*h]
         pairs=[]
@@ -48,7 +53,9 @@ def antenna_rows(image,x_range,expected_width=None,require_full_span=False):
         score,lo,hi=max(pairs)
         if np.median(a[[lo,hi],x_range[0]:x_range[1],3])<128:
             raise ValueError('Antenna boundary falls outside opaque body')
-        result.extend([lo,hi]);signs.extend([int(np.sign(g[lo])),int(np.sign(g[hi]))]);scores.append(float(score))
+        result.extend([lo,hi])
+        signs.extend([int(np.sign(g[lo])),int(np.sign(g[hi]))])
+        scores.append(float(score))
     selection=[]
     recovered_center=False
     if require_full_span:
@@ -57,9 +64,12 @@ def antenna_rows(image,x_range,expected_width=None,require_full_span=False):
         # satisfy the existing full-width material-pair/endpoint gates.
         from .antenna_material import trace_boundaries
         for band,pairs in enumerate(ranked):
-            rejected=[];first_error=None;weak=None
+            rejected=[]
+            first_error=None
+            weak=None
             for idx,(score,lo,hi) in enumerate(pairs):
-                candidate=result.copy();candidate[2*band:2*band+2]=[lo,hi]
+                candidate=result.copy()
+                candidate[2*band:2*band+2]=[lo,hi]
                 try:_,gate_proof=trace_boundaries(image,candidate,bands=(band,),recover_center=False)
                 except ValueError as exc:
                     if first_error is None:first_error=exc
@@ -79,7 +89,8 @@ def antenna_rows(image,x_range,expected_width=None,require_full_span=False):
                     # checks under recover_center=True and falls through here.
                     d_score,d_lo,d_hi=pairs[0]
                     if max(abs(lo-d_lo),abs(hi-d_hi))>2.5:
-                        d_cand=result.copy();d_cand[2*band:2*band+2]=[d_lo,d_hi]
+                        d_cand=result.copy()
+                        d_cand[2*band:2*band+2]=[d_lo,d_hi]
                         try:
                             _,d_proof=trace_boundaries(image,d_cand,bands=(band,),recover_center=True)
                         except ValueError:
@@ -114,7 +125,8 @@ def antenna_rows(image,x_range,expected_width=None,require_full_span=False):
                     score,lo,hi,candidate=weak
                 else:
                     raise first_error
-            result=candidate;signs[2*band:2*band+2]=[int(np.sign(g[lo])),int(np.sign(g[hi]))]
+            result=candidate
+            signs[2*band:2*band+2]=[int(np.sign(g[lo])),int(np.sign(g[hi]))]
             scores[band]=float(score)
             selection.append(dict(band=band,rows=[lo,hi],rejected_candidates=rejected,
                 endpoint_shape_review_required=weak is not None and weak[3] is candidate))
@@ -173,7 +185,8 @@ def _rear_reference_per_band(image,candidates,minimum_support):
     """
     if len(candidates)<3:raise ValueError('Rear antenna landmarks lack neighbouring-column consensus')
     def near(a,b):return abs(a[0]-b[0])<=3 and abs(a[1]-b[1])<=3
-    rows=[];method=[]
+    rows=[]
+    method=[]
     for band in (0,1):
         tops=[tuple(c[0][2*band:2*band+2]) for c in candidates]
         best=None
@@ -181,7 +194,9 @@ def _rear_reference_per_band(image,candidates,minimum_support):
             agree=sum(near(pair,other) for other in tops)
             if agree>=minimum_support and (best is None or agree>best[0]):best=(agree,pair)
         if best is not None:
-            rows.extend(best[1]);method.append(dict(band=band,method='top_candidate_consensus',agreeing_columns=best[0]));continue
+            rows.extend(best[1])
+            method.append(dict(band=band,method='top_candidate_consensus',agreeing_columns=best[0]))
+            continue
         lists=[[tuple(p) for p in c[3]['supported_central_candidates'][band]] for c in candidates]
         options=[]
         for ranked in lists:
@@ -192,7 +207,8 @@ def _rear_reference_per_band(image,candidates,minimum_support):
         agree,_,pair=max(options)
         if agree<max(3,int(np.ceil(.7*len(candidates)))):
             raise ValueError('Rear antenna landmarks lack neighbouring-column consensus')
-        rows.extend(pair);method.append(dict(band=band,method='horizontal_cross_column_candidates',agreeing_columns=agree))
+        rows.extend(pair)
+        method.append(dict(band=band,method='horizontal_cross_column_candidates',agreeing_columns=agree))
     # Report rows and signs from one column whose own candidates hold both
     # chosen bands, using that column's exact pair, never a neighbour's rows.
     for found_rows,_,xr,proof in candidates:
@@ -218,7 +234,8 @@ def _rear_reference_per_band(image,candidates,minimum_support):
 def windows(rows,h,radius=4):
     result=[]
     for i,row in enumerate(rows):
-        lo=max(1,int(np.floor(row))-radius);hi=min(h-2,int(np.ceil(row))+radius+1)
+        lo=max(1,int(np.floor(row))-radius)
+        hi=min(h-2,int(np.ceil(row))+radius+1)
         if i:lo=max(lo,int(np.ceil((rows[i-1]+row)/2)))
         if i<len(rows)-1:hi=min(hi,int(np.ceil((row+rows[i+1])/2)))
         if hi-lo<3:raise ValueError('Antenna boundaries too close for independent windows')
@@ -227,32 +244,41 @@ def windows(rows,h,radius=4):
 
 
 def body_rows(image,paper=None):
-    a=np.array(image.convert('RGBA'));h,w=a.shape[:2];opaque=a[...,3]>=128
+    a=np.array(image.convert('RGBA'))
+    h,w=a.shape[:2]
+    opaque=a[...,3]>=128
     x=np.arange(int(w*.25),int(w*.75))
     if paper is not None:
         # Remove only columns that contain the paper at either end; ordinary
         # body pixels remain measurements, not a protected band.
         x=x[~paper[int(h*.8):,x].any(axis=0)]
     if len(x)<10:raise ValueError('Insufficient body columns independent of paper')
-    top=np.argmax(opaque[:,x],axis=0);bottom=h-1-np.argmax(opaque[::-1,x],axis=0)
+    top=np.argmax(opaque[:,x],axis=0)
+    bottom=h-1-np.argmax(opaque[::-1,x],axis=0)
     return [float(np.median(top)),float(np.median(bottom))]
 
 
 def hardware_ranges(image, controls_only=False, *, optional=False):
     """controls_only keeps centred contours at least a fifth of the side wide:
     the buttons, not narrow scratches near the rim."""
-    a=np.array(image.convert('RGBA'));h,w=a.shape[:2]
+    a=np.array(image.convert('RGBA'))
+    h,w=a.shape[:2]
     gray=cv2.cvtColor(a[...,:3],cv2.COLOR_RGB2GRAY)
-    edges=cv2.Canny(gray,8,24);edges[:int(.15*h)]=0;edges[int(.85*h):]=0
-    edges[:,:int(.15*w)]=0;edges[:,int(.85*w):]=0
+    edges=cv2.Canny(gray,8,24)
+    edges[:int(.15*h)]=0
+    edges[int(.85*h):]=0
+    edges[:,:int(.15*w)]=0
+    edges[:,int(.85*w):]=0
     contours,_=cv2.findContours(edges,cv2.RETR_LIST,cv2.CHAIN_APPROX_SIMPLE)
-    ranges=[];boxes=[]
+    ranges=[]
+    boxes=[]
     for c in contours:
         x,y,bw,bh=cv2.boundingRect(c)
         if bh<max(12,h*.015) or bh>h*.32 or bw<max(3,w*.05) or bh/max(1,bw)<1.5:continue
         if np.median(a[y:y+bh,x:x+bw,3])<240:continue
         if controls_only and (bw<w*.2 or not w*.35<=x+bw/2<=w*.65):continue
-        ranges.append([max(0,y-5),min(h,y+bh+5)]);boxes.append([x,y,x+bw,y+bh])
+        ranges.append([max(0,y-5),min(h,y+bh+5)])
+        boxes.append([x,y,x+bw,y+bh])
     if not ranges and not optional:raise ValueError('No independent complete hardware contours detected')
     merged=[]
     for lo,hi in sorted(ranges):
@@ -263,7 +289,8 @@ def hardware_ranges(image, controls_only=False, *, optional=False):
 
 def _retained_upper_boundaries(image,rows):
     rows=np.rint(rows).astype(int)
-    a=np.array(image.convert('RGBA'));h,w=a.shape[:2]
+    a=np.array(image.convert('RGBA'))
+    h,w=a.shape[:2]
     colors=gaussian_filter1d(a[...,:3].astype(float).mean(axis=2),1.,axis=0)
     gradient=np.gradient(colors,axis=0)
     center_gradient=np.gradient(gaussian_filter1d(gray_signal(a,[int(w*.4),int(w*.6)]),1.))
@@ -271,7 +298,8 @@ def _retained_upper_boundaries(image,rows):
     band_widths=[rows[1]-rows[0]]*2+[rows[3]-rows[2]]*2
     for i,(row,width) in enumerate(zip(rows[:2],band_widths[:2])):
         radius=max(7,int(np.ceil(width*.6)))
-        lo=max(1,row-radius);hi=min(h-1,row+radius+1)
+        lo=max(1,row-radius)
+        hi=min(h-1,row+radius+1)
         if i:lo=max(lo,int(np.ceil((rows[i-1]+row)/2)))
         if i<len(rows)-1:hi=min(hi,int(np.floor((row+rows[i+1])/2))+1)
         # Follow the same signed material transition across the strip.
@@ -282,7 +310,8 @@ def _retained_upper_boundaries(image,rows):
         peaks=lo+np.argmax(response[lo:hi],axis=0)
         reliable=(a[peaks,np.arange(w),3]>=128)&(response[peaks,np.arange(w)]>.5)
         if reliable.sum()<w*.6:raise ValueError('Too few supported antenna columns')
-        x=np.arange(w);line=np.interp(x,x[reliable],peaks[reliable].astype(float))
+        x=np.arange(w)
+        line=np.interp(x,x[reliable],peaks[reliable].astype(float))
         line=gaussian_filter1d(median_filter(line,size=5),1.)
         lines.append(line)
     result=np.array(lines)
@@ -390,13 +419,20 @@ def propose(files, coordinate_mode='body_endpoints', antenna_evidence=None, side
         source_back_body=sbr.validate(body_reference,files['back'])
     elif body_reference is not None:
         raise ValueError('Source body reference requires explicit review coordinate mode')
-    result={};back=Image.open(files['back']).convert('RGBA');b=np.array(back);h,w=b.shape[:2]
-    y0,y1=int(h*.25),int(h*.75);opaque=b[y0:y1,:,3]>=128
-    left=int(np.median(np.argmax(opaque,axis=1)));right=int(np.median(w-1-np.argmax(opaque[:,::-1],axis=1)))
+    result={}
+    back=Image.open(files['back']).convert('RGBA')
+    b=np.array(back)
+    h,w=b.shape[:2]
+    y0,y1=int(h*.25),int(h*.75)
+    opaque=b[y0:y1,:,3]>=128
+    left=int(np.median(np.argmax(opaque,axis=1)))
+    right=int(np.median(w-1-np.argmax(opaque[:,::-1],axis=1)))
     for side in sides:
-        image=Image.open(files[side]).convert('RGBA');sh,sw=image.height,image.width
+        image=Image.open(files[side]).convert('RGBA')
+        sh,sw=image.height,image.width
         xr=[max(1,int(sw*.40)),min(sw-1,int(sw*.60))]
-        independent_back=None;source_width=None
+        independent_back=None
+        source_width=None
         review_body=body_rows(image) if coordinate_mode==sbr.MODE else None
         reference_scale=((review_body[1]-review_body[0])/(source_back_body[1]-source_back_body[0])
                          if coordinate_mode==sbr.MODE else sh/h)
@@ -451,12 +487,14 @@ def propose(files, coordinate_mode='body_endpoints', antenna_evidence=None, side
             buttons,_=hardware_ranges(image,controls_only=True,optional=True)
             proof['hardware_ranges']='controls_only_after_rim_contour_overlap'
         if buttons and min(r[0] for r in buttons)-3>upper+4 and max(r[1] for r in buttons)+3<lower-4:
-            middle_lo=min(r[0] for r in buttons)-3;middle_hi=max(r[1] for r in buttons)+3
+            middle_lo=min(r[0] for r in buttons)-3
+            middle_hi=max(r[1] for r in buttons)+3
         else:
             # With uncertain buttons keep the entire span between antenna
             # transition zones stationary, including unidentified controls.
             margin=max(8,int(np.ceil(3*np.max(abs(desired-np.asarray(rows))))))
-            middle_lo=int(np.ceil(upper))+margin;middle_hi=int(np.floor(lower))-margin
+            middle_lo=int(np.ceil(upper))+margin
+            middle_hi=int(np.floor(lower))-margin
             if middle_lo>=middle_hi:
                 raise ValueError('No stationary rail between measured antenna transitions')
             buttons=[[middle_lo,middle_hi]]
@@ -482,7 +520,8 @@ def propose(files, coordinate_mode='body_endpoints', antenna_evidence=None, side
             if cand_lo+raw_mid_shift<=top_lim or cand_hi+raw_mid_shift>=bot_lim:
                 ctrl_btns,_=hardware_ranges(image,controls_only=True,optional=True)
                 if ctrl_btns:
-                    c_lo=min(r[0] for r in ctrl_btns)-3;c_hi=max(r[1] for r in ctrl_btns)+3
+                    c_lo=min(r[0] for r in ctrl_btns)-3
+                    c_hi=max(r[1] for r in ctrl_btns)+3
                     if c_lo>upper+4 and c_hi<lower-4 and c_lo+raw_mid_shift>top_lim and c_hi+raw_mid_shift<bot_lim:
                         cand_lo,cand_hi,cand_buttons=c_lo,c_hi,ctrl_btns
                         proof['hardware_ranges']='controls_only_for_rigid_middle_shift'
@@ -501,13 +540,15 @@ def propose(files, coordinate_mode='body_endpoints', antenna_evidence=None, side
                 middle_lo,middle_hi,buttons=cand_lo,cand_hi,cand_buttons
                 mid_shift=clamped
         anchors=np.vstack([measured_lines[0:2],np.full(sw,middle_lo),np.full(sw,middle_hi),measured_lines[2:4]])
-        antenna_indices=[0,1,4,5];outline_ranges=[]
+        antenna_indices=[0,1,4,5]
+        outline_ranges=[]
         if coordinate_mode in ('canvas_pixel_centers',sbr.MODE):
             cap=max(8,int(np.ceil(sw*.75)))
             if min(measured_lines[0].min(),desired[0])<=cap+4 or max(measured_lines[-1].max(),desired[-1])>=sh-1-cap-4:
                 raise ValueError('Antenna remapping overlaps the rounded endcaps')
             anchors=np.vstack([np.full(sw,cap),anchors,np.full(sw,sh-1-cap)])
-            antenna_indices=[1,2,5,6];outline_ranges=[[0,cap+1],[sh-1-cap,sh]]
+            antenna_indices=[1,2,5,6]
+            outline_ranges=[[0,cap+1],[sh-1-cap,sh]]
         measurements={}
         for name,xx in [('left_end',[max(2,int(sw*.07)),max(6,int(sw*.20))]),
                         ('center',xr),('right_end',[int(sw*.80),min(sw-2,int(sw*.93))])]:

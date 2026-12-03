@@ -18,14 +18,18 @@ DRAWING_HOLES=np.array([19.71,21.965,24.22,47.23,49.485,51.74,53.995,56.25])
 
 
 def _measure(image, thresholds, filter_print=False):
-    a=np.asarray(image.convert('RGBA'));h,w=a.shape[:2]
+    a=np.asarray(image.convert('RGBA'))
+    h,w=a.shape[:2]
     gray=cv2.cvtColor(a[...,:3],cv2.COLOR_RGB2GRAY)
     readings=[]
     for threshold in thresholds:
         n,labels,stats,centers=cv2.connectedComponentsWithStats(((gray<threshold)&(a[...,3]>=128)).astype('uint8'),8)
-        ports=[];circles=[]
+        ports=[]
+        circles=[]
         for box,centroid in zip(stats[1:],centers[1:]):
-            x,y,bw,bh,area=box;cx=x+(bw-1)/2;cy=y+(bh-1)/2
+            x,y,bw,bh,area=box
+            cx=x+(bw-1)/2
+            cy=y+(bh-1)/2
             if .4*w<cx<.6*w and .08*w<bw<.18*w and .18*h<bh<.5*h and 2<bw/bh<5:
                 ports.append([cx,cy,int(x),int(y),int(bw),int(bh)])
             if (.17*w<cx<.85*w and .3*h<cy<.7*h and .011*w<bw<.03*w and
@@ -40,7 +44,9 @@ def _measure(image, thresholds, filter_print=False):
             circles = [c for c in circles if min(c[2:]) >= diameter*.82
                        and abs(c[1]-axis) <= diameter*.20]
         circles = [c[:2] for c in circles]
-        pc=ports[0];left=sorted([p for p in circles if p[0]<pc[0]-.12*w]);right=sorted([p for p in circles if p[0]>pc[0]+.12*w])
+        pc=ports[0]
+        left=sorted([p for p in circles if p[0]<pc[0]-.12*w])
+        right=sorted([p for p in circles if p[0]>pc[0]+.12*w])
         if sorted([len(left),len(right)])!=[3,5]:raise ValueError('Standard bottom requires the complete asymmetric 3/5-hole groups')
         holes=np.asarray(left+right)
         if any(np.std(np.diff(np.asarray(group)[:,0]))>1.5 for group in (left,right)):
@@ -204,7 +210,10 @@ def verify_export(path, proof):
 
 
 def _component_mapping(image):
-    m=measure(image);w,h=image.size;x=m['nominal'];observed=m['holes'][:,0]
+    m=measure(image)
+    w,h=image.size
+    x=m['nominal']
+    observed=m['holes'][:,0]
     scale=float(np.median(np.diff(observed[:3]))/2.255)
     def project(p,points):return (p[0]*points+p[1])/(1+p[2]*points)
     fit=least_squares(lambda p:project(p,x)-observed,[scale,observed.mean()-scale*x.mean(),0],
@@ -212,7 +221,8 @@ def _component_mapping(image):
     errors=project(fit.x,x)-observed
     if not fit.success or abs(errors).max()>1.5:raise ValueError('Standard bottom plane does not fit the independent holes')
     # Leave two holes out to test the fit, rather than accepting 3 fitted points.
-    train=np.ones(8,bool);train[[1,6]]=False
+    train=np.ones(8,bool)
+    train[[1,6]]=False
     held=least_squares(lambda p:(project(p,x)-observed)[train],fit.x)
     hold_error=float(abs(project(held.x,x)-observed).max())
     if hold_error>1.5:raise ValueError('Held-out standard holes reject bottom projectivity')
@@ -252,12 +262,16 @@ def _component_mapping(image):
 
 
 def apply(image,mx):
-    a=np.asarray(image.convert('RGBA'));h,w=a.shape[:2]
+    a=np.asarray(image.convert('RGBA'))
+    h,w=a.shape[:2]
     if mx.shape!=(w,) or mx.min()<0 or mx.max()>w-1:raise ValueError('Invalid standard bottom sampling map')
-    mapx=np.broadcast_to(mx,(h,w)).copy();mapy=np.broadcast_to(np.arange(h,dtype='float32')[:,None],(h,w)).copy()
-    f=a.astype('float32')/255;f[...,:3]*=f[...,3,None]
+    mapx=np.broadcast_to(mx,(h,w)).copy()
+    mapy=np.broadcast_to(np.arange(h,dtype='float32')[:,None],(h,w)).copy()
+    f=a.astype('float32')/255
+    f[...,:3]*=f[...,3,None]
     q=cv2.remap(f,mapx,mapy,cv2.INTER_CUBIC,borderMode=cv2.BORDER_CONSTANT)
-    rgb=np.zeros_like(q[...,:3]);np.divide(q[...,:3],q[...,3,None],out=rgb,where=q[...,3,None]>1e-6)
+    rgb=np.zeros_like(q[...,:3])
+    np.divide(q[...,:3],q[...,3,None],out=rgb,where=q[...,3,None]>1e-6)
     out=np.clip(np.rint(np.dstack([rgb,q[...,3]])*255),0,255).astype('uint8')
     unchanged=mx==np.arange(w)
     out[:,unchanged]=a[:,unchanged]

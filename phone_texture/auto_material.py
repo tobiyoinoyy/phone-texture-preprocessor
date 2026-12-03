@@ -15,11 +15,14 @@ REAR_GAMUT_CONTINUITY_STEP_L = .6
 
 
 def red_markers(a):
-    h,w=a.shape[:2];hsv=cv2.cvtColor(a[...,:3],cv2.COLOR_RGB2HSV)
+    h,w=a.shape[:2]
+    hsv=cv2.cvtColor(a[...,:3],cv2.COLOR_RGB2HSV)
     red=(((hsv[...,0]<10)|(hsv[...,0]>170))&(hsv[...,1]>80)&(hsv[...,2]>80)&(a[...,3]>128)).astype(np.uint8)
-    n,labels,stats,centroids=cv2.connectedComponentsWithStats(red,8);result=[]
+    n,labels,stats,centroids=cv2.connectedComponentsWithStats(red,8)
+    result=[]
     for i in range(1,n):
-        x,y,bw,bh,area=map(int,stats[i]);cx,cy=centroids[i]
+        x,y,bw,bh,area=map(int,stats[i])
+        cx,cy=centroids[i]
         if 2<=bw<=h*.09 and 2<=bh<=h*.09 and 4<=area<=h*h*.006 and cy>h*.35 and .4<bw/max(1,bh)<2.5:
             result.append((float(cy),float(cx),bw,bh))
     return result
@@ -32,10 +35,13 @@ def seeded_paper(a,face,resolve_end=True):
     its actual source pixels against a row-wise background colour field; no
     stored label rectangle is used as the final protection mask.
     """
-    h,w=a.shape[:2];rgb=a[...,:3];gray=cv2.cvtColor(rgb,cv2.COLOR_RGB2GRAY)
+    h,w=a.shape[:2]
+    rgb=a[...,:3]
+    gray=cv2.cvtColor(rgb,cv2.COLOR_RGB2GRAY)
     if face=='back':
         def _valid_qr_quad(quad):
-            qx0,qy0=quad.min(axis=0);qx1,qy1=quad.max(axis=0)
+            qx0,qy0=quad.min(axis=0)
+            qx1,qy1=quad.max(axis=0)
             bw,bh=float(qx1-qx0),float(qy1-qy0)
             scale=max(bw,bh)
             if not (.02*w<scale<.25*w and min(bw,bh)>0):
@@ -74,14 +80,19 @@ def seeded_paper(a,face,resolve_end=True):
             if not ok or points is None:
                 continue
             cand=points.reshape(-1,2).copy()
-            cand[:,0]+=x_off;cand[:,1]+=y_off
+            cand[:,0]+=x_off
+            cand[:,1]+=y_off
             if _valid_qr_quad(cand):
                 q=cand
                 break
         if q is None:return None,None
-        qx0,qy0=q.min(axis=0);qx1,qy1=q.max(axis=0);scale=max(qx1-qx0,qy1-qy0)
-        x0=max(0,int(qx0-.8*scale));x1=min(w,int(qx1+.8*scale))
-        y0=max(int(h*.55),int(qy0-1.7*scale));y1=h
+        qx0,qy0=q.min(axis=0)
+        qx1,qy1=q.max(axis=0)
+        scale=max(qx1-qx0,qy1-qy0)
+        x0=max(0,int(qx0-.8*scale))
+        x1=min(w,int(qx1+.8*scale))
+        y0=max(int(h*.55),int(qy0-1.7*scale))
+        y1=h
         seed_box=[int(qx0),int(qy0),int(qx1)+1,int(qy1)+1]
         prior=(int(qx0-.20*scale),int(qx1+.20*scale),int(qy1+.7*scale))
         cue='detected_QR_quadrilateral'
@@ -90,13 +101,16 @@ def seeded_paper(a,face,resolve_end=True):
         nearby_dark=ndimage.minimum_filter1d(gray,size=3,axis=0)<110
         magnitude=np.abs(np.gradient(smoothed,axis=0))
         vertical=(magnitude>12)&(magnitude>np.roll(magnitude,1,axis=0))&(magnitude>=np.roll(magnitude,-1,axis=0))&nearby_dark
-        vertical[:int(h*.12)]=False;vertical[int(h*.88):]=False
+        vertical[:int(h*.12)]=False
+        vertical[int(h*.88):]=False
         count=ndimage.uniform_filter1d(vertical.sum(axis=0).astype(float),5)
-        count[:int(w*.18)]=0;count[int(w*.82):]=0
+        count[:int(w*.18)]=0
+        count[int(w*.82):]=0
         peak=int(count.argmax())
         if count[peak]<max(5,h*.035):return None,None
         active=count>max(3,count[peak]*.60)
-        active[:max(0,int(peak-h*.75))]=False;active[min(w,int(peak+h*.75)+1):]=False
+        active[:max(0,int(peak-h*.75))]=False
+        active[min(w,int(peak+h*.75)+1):]=False
         printed=np.flatnonzero(active)
         if not len(printed):return None,None
         lo,hi=int(printed.min()),int(printed.max())+1
@@ -106,9 +120,11 @@ def seeded_paper(a,face,resolve_end=True):
         n,components,stats,centroids=cv2.connectedComponentsWithStats(ink.astype(np.uint8),8)
         markers=[v for v in red_markers(a) if abs(v[1]-peak)<h*.65]
         marker=max(markers) if markers else None
-        boxes=[];glyphs=[]
+        boxes=[]
+        glyphs=[]
         for i in range(1,n):
-            ix,iy,iw,ih,area=map(int,stats[i]);cx,cy=centroids[i]
+            ix,iy,iw,ih,area=map(int,stats[i])
+            cx,cy=centroids[i]
             if lo-h*.18<cx<hi+h*.18 and iw<w*.10 and ih<h*.90 and 3<area<h*h*.10 and .05*h<cy<.95*h and active[ix:ix+iw].any():
                 boxes.append([ix,ix+iw])
             circle=.7<iw/max(1,ih)<1.3 and area/max(1,iw*ih)>.55 and ih>h*.08
@@ -122,32 +138,48 @@ def seeded_paper(a,face,resolve_end=True):
                 supported_glyphs.extend(group)
         if supported_glyphs:
             boxes.extend([[v[2],v[2]+v[4]] for v in supported_glyphs])
-        if boxes:lo=min(lo,min(b[0] for b in boxes));hi=max(hi,max(b[1] for b in boxes))
+        if boxes:
+            lo=min(lo,min(b[0] for b in boxes))
+            hi=max(hi,max(b[1] for b in boxes))
         if marker:
-            lo=max(lo,int(marker[1]-h*.65));hi=min(hi,int(np.ceil(marker[1]+max(5,marker[2]*1.5))))
+            lo=max(lo,int(marker[1]-h*.65))
+            hi=min(hi,int(np.ceil(marker[1]+max(5,marker[2]*1.5))))
         if hi-lo>w*.18:raise ValueError('Printed paper columns are not separated from hardware')
         scale=max(hi-lo,w*.035)
         padding=max(.8*scale,h*.6)
-        x0=max(0,int(lo-padding));x1=min(w,int(hi+padding));y0=0;y1=h
-        seed_box=[lo,int(h*.18),hi,int(h*.82)];prior=(int(lo-h*.25),int(hi+h*.25),h)
+        x0=max(0,int(lo-padding))
+        x1=min(w,int(hi+padding))
+        y0=0
+        y1=h
+        seed_box=[lo,int(h*.18),hi,int(h*.82)]
+        prior=(int(lo-h*.25),int(hi+h*.25),h)
         cue='source_vertical_print_density'
     else:return None,None
-    roi=rgb[y0:y1,x0:x1];rh,rw=roi.shape[:2]
+    roi=rgb[y0:y1,x0:x1]
+    rh,rw=roi.shape[:2]
     if min(rh,rw)<10:return None,None
     margin=max(3,int(rw*.12))
-    l=np.median(roi[:,:margin].astype(float),axis=1);r=np.median(roi[:,-margin:].astype(float),axis=1)
-    t=np.linspace(0,1,rw)[None,:,None];background=l[:,None,:]*(1-t)+r[:,None,:]*t
+    l=np.median(roi[:,:margin].astype(float),axis=1)
+    r=np.median(roi[:,-margin:].astype(float),axis=1)
+    t=np.linspace(0,1,rw)[None,:,None]
+    background=l[:,None,:]*(1-t)+r[:,None,:]*t
     features=np.clip(128+(roi.astype(float)-background)*2,0,255).astype(np.uint8)
     labels=np.full((rh,rw),cv2.GC_PR_BGD,np.uint8)
-    pl=max(margin,prior[0]-x0);pr=min(rw-margin,prior[1]-x0)
+    pl=max(margin,prior[0]-x0)
+    pr=min(rw-margin,prior[1]-x0)
     labels[:,pl:pr]=cv2.GC_PR_FGD
-    labels[:,:margin]=cv2.GC_BGD;labels[:,-margin:]=cv2.GC_BGD
+    labels[:,:margin]=cv2.GC_BGD
+    labels[:,-margin:]=cv2.GC_BGD
     if face=='back':
         tail_center=int((seed_box[0]+seed_box[2])/2)-x0
         labels[max(0,prior[2]-y0):]=cv2.GC_PR_BGD
         labels[max(0,prior[2]-y0):,max(margin,int(tail_center-.38*scale)):min(rw-margin,int(tail_center+.38*scale))]=cv2.GC_PR_FGD
         labels[:max(1,int(scale*.08))]=cv2.GC_BGD
-    sx0,sy0,sx1,sy1=seed_box;sx0-=x0;sx1-=x0;sy0-=y0;sy1-=y0
+    sx0,sy0,sx1,sy1=seed_box
+    sx0-=x0
+    sx1-=x0
+    sy0-=y0
+    sy1-=y0
     # Print seeds are certainly paper; white margins within the print block
     # also train the foreground model so the result is not ink-only.
     labels[max(0,sy0):min(rh,sy1),max(margin,sx0):min(rw-margin,sx1)]=cv2.GC_FGD
@@ -157,10 +189,13 @@ def seeded_paper(a,face,resolve_end=True):
     fg=(labels==cv2.GC_FGD)|(labels==cv2.GC_PR_FGD)
     n,components,stats,_=cv2.connectedComponentsWithStats(fg.astype(np.uint8),8)
     seed_region=components[max(0,sy0):min(rh,sy1),max(0,sx0):min(rw,sx1)]
-    counts=np.bincount(seed_region.ravel(),minlength=n);counts[0]=0
+    counts=np.bincount(seed_region.ravel(),minlength=n)
+    counts[0]=0
     if not counts.max():return None,None
     fg=ndimage.binary_fill_holes(components==counts.argmax())
-    result=np.zeros((h,w),bool);result[y0:y1,x0:x1]=fg;result &= a[...,3]>0
+    result=np.zeros((h,w),bool)
+    result[y0:y1,x0:x1]=fg
+    result &= a[...,3]>0
     strip_edges=None
     if face=='bottom':
         from phone_normalizer.frame_strip import _line
@@ -168,12 +203,14 @@ def seeded_paper(a,face,resolve_end=True):
         valid_rows=valid_rows[result[valid_rows].any(axis=1)]
         if len(valid_rows)<h*.40:raise ValueError('Printed paper has insufficient continuous source rows')
         gradient=np.gradient(ndimage.gaussian_filter(gray.astype(float),.7),axis=1)
-        fitted_by_side={};common_slope=None
+        fitted_by_side={}
+        common_slope=None
         edge_order=[(seed_box[0],-1),(seed_box[2],1)]
         if marker and marker[1]>w/2:edge_order.reverse()
         for core,direction in edge_order:
             font=max(h*.10,float(np.percentile([v[5] for v in supported_glyphs],85))) if supported_glyphs else h*.12
-            quiet=max(4,font*(.55 if direction<0 else .40));center_prior=core+direction*quiet
+            quiet=max(4,font*(.55 if direction<0 else .40))
+            center_prior=core+direction*quiet
             if marker:
                 # This named QC capture profile has a printed red registration
                 # dot. Its layout prior supplies a bounded search neighbourhood,
@@ -183,20 +220,24 @@ def seeded_paper(a,face,resolve_end=True):
             radius=6
             xx=np.arange(max(1,int(center_prior)-radius),min(w-1,int(center_prior)+radius+1))
             if not len(xx):raise ValueError('Printed paper edge search is empty')
-            best=None;middle=float(np.median(valid_rows))
+            best=None
+            middle=float(np.median(valid_rows))
             for slope in ([common_slope] if common_slope is not None else np.linspace(-.12,.12,25)):
                 columns=np.rint(xx[None,:]+slope*(valid_rows[:,None]-middle)).astype(int)
                 columns=np.clip(columns,1,w-2)
                 values=-direction*gradient[valid_rows[:,None],columns]
                 prior_weight=np.exp(-.5*((xx-center_prior)/3.)**2)
                 score=(np.median(values,axis=0)+.4*np.percentile(values,25,axis=0))*prior_weight
-                k=int(np.argmax(score));candidate=(float(score[k]),slope,float(xx[k]))
+                k=int(np.argmax(score))
+                candidate=(float(score[k]),slope,float(xx[k]))
                 if best is None or candidate[0]>best[0]:best=candidate
             _,slope,center=best
             predicted=center+slope*(valid_rows-middle)
-            columns=np.rint(predicted[:,None]+np.arange(-2,3)).astype(int);columns=np.clip(columns,1,w-2)
+            columns=np.rint(predicted[:,None]+np.arange(-2,3)).astype(int)
+            columns=np.clip(columns,1,w-2)
             values=-direction*gradient[valid_rows[:,None],columns]
-            measured=columns[np.arange(len(valid_rows)),np.argmax(values,axis=1)];good=values.max(axis=1)>.7
+            measured=columns[np.arange(len(valid_rows)),np.argmax(values,axis=1)]
+            good=values.max(axis=1)>.7
             if good.sum()<h*.3:raise ValueError('Printed paper side has weak source contrast')
             line,keep,error=_line(valid_rows[good]+.5,measured[good].astype(float))
             if common_slope is not None:
@@ -212,7 +253,8 @@ def seeded_paper(a,face,resolve_end=True):
             if error>2.5 and keep.mean()>=.6:
                 # A real paper strip can bow around the frame. Fit its measured
                 # source curve instead of forcing a straight protection box.
-                yy_fit=valid_rows[good][keep]+.5;xx_fit=measured[good][keep].astype(float)
+                yy_fit=valid_rows[good][keep]+.5
+                xx_fit=measured[good][keep].astype(float)
                 curve=np.polyfit(yy_fit,xx_fit,2)
                 curve_error=float(np.percentile(np.abs(np.polyval(curve,yy_fit)-xx_fit),95))
                 displacement=np.polyval(curve,np.array([0,h/2,h]))-np.polyval(line,np.array([0,h/2,h]))
@@ -223,8 +265,10 @@ def seeded_paper(a,face,resolve_end=True):
             fitted_by_side[direction]=line
             if common_slope is None:common_slope=float(np.polyval(np.polyder(line),h/2))
         fitted=[fitted_by_side[-1],fitted_by_side[1]]
-        yy=np.arange(h)[:,None];xx=np.arange(w)[None,:]
-        l=np.polyval(fitted[0],yy+.5)-.6;r=np.polyval(fitted[1],yy+.5)+.6
+        yy=np.arange(h)[:,None]
+        xx=np.arange(w)[None,:]
+        l=np.polyval(fitted[0],yy+.5)-.6
+        r=np.polyval(fitted[1],yy+.5)+.6
         if np.any(r-l<5) or np.any(r-l>w*.18):raise ValueError('Printed paper width is inconsistent')
         result=(xx>=l)&(xx<=r)&(a[...,3]>0)
         strip_edges=[line.tolist() for line in fitted]
@@ -236,11 +280,13 @@ def seeded_paper(a,face,resolve_end=True):
 
 def _trim_strip_marker_end(a,paper,proof,font=None):
     """Resolve the physical paper end; do not freeze the metal below a label."""
-    h,w=paper.shape;font=float(font or h*.13)
+    h,w=paper.shape
+    font=float(font or h*.13)
     markers=[v for v in red_markers(a) if paper[min(h-1,int(v[0])),min(w-1,int(v[1]))]]
     if not markers:return paper,dict(proof,source_paper_end='unresolved_no_marker')
     cy,cx,bw,bh=max(markers)
-    predicted=cy+h*.56*.25;radius=9
+    predicted=cy+h*.56*.25
+    radius=9
     if predicted>=h-2:
         return paper,dict(proof,source_paper_end='continues_to_face_canvas',red_marker=[cx,cy,bw,bh])
     ys=np.arange(max(int(cy+bh),int(predicted-radius)),min(h-2,int(predicted+radius)+1))
@@ -250,14 +296,18 @@ def _trim_strip_marker_end(a,paper,proof,font=None):
     profile=[]
     for y in ys:
         xx=np.flatnonzero(paper[y])
-        if len(xx)<10:profile.append(0.);continue
+        if len(xx)<10:
+            profile.append(0.)
+            continue
         cols=np.concatenate([xx[2:min(7,len(xx)//3)],xx[max(0,len(xx)-7):len(xx)-2]])
         profile.append(float(np.median(gy[y,cols])))
     weighted=np.array(profile)*np.exp(-.5*((ys-predicted)/5.)**2)
-    peak=int(np.argmax(weighted));end=int(ys[peak])+1
+    peak=int(np.argmax(weighted))
+    end=int(ys[peak])+1
     if peak in (0,len(ys)-1) or profile[peak]<.7:
         raise ValueError(f'Physical paper bottom edge lacks independent source support: predicted={predicted:.1f}, search={ys[0]}..{ys[-1]}, peak={ys[peak]}, strength={profile[peak]:.2f}')
-    result=paper.copy();result[end+1:]=False
+    result=paper.copy()
+    result[end+1:]=False
     return result,dict(proof,source_paper_end=end,red_marker=[cx,cy,bw,bh],source_end_gradient=float(profile[peak]))
 
 
@@ -292,7 +342,8 @@ def source_paper_tail(a,paper,proof,physical_end=None):
     Only alpha-visible pixels between these measured sides become paper.
     """
     from phone_normalizer.frame_strip import _line
-    canvas_h,w=paper.shape;ys,xs=np.nonzero(paper)
+    canvas_h,w=paper.shape
+    ys,xs=np.nonzero(paper)
     if not len(ys):return paper,proof
     # Raw photographs contain the stand and blank canvas below the phone.
     # Geometry supplies its independently measured body contact plane; a
@@ -302,7 +353,8 @@ def source_paper_tail(a,paper,proof,physical_end=None):
         raise ValueError('Paper tail requires one finite physical end per source column')
     h=min(canvas_h,int(np.ceil(np.max(ends[int(xs.min()):int(xs.max())+1]))))
     if h<=0:raise ValueError('Paper tail physical end lies outside source foreground')
-    first,last=int(ys.min()),int(ys.max());height=last-first+1
+    first,last=int(ys.min()),int(ys.max())
+    height=last-first+1
     if physical_end is not None and last>h+2:
         # A caller-supplied paper tail already crossing the phone contour is
         # not a missing-contact reconstruction. Preserve its source mask.
@@ -310,7 +362,8 @@ def source_paper_tail(a,paper,proof,physical_end=None):
     if last<h-3:
         edge=np.flatnonzero(paper[last])
         if len(edge)>max(8,.015*w) and len(edge)/(edge[-1]-edge[0]+1)>.9:
-            lo,hi=int(edge[0]),int(edge[-1]);cols=np.arange(lo+2,hi-1)
+            lo,hi=int(edge[0]),int(edge[-1])
+            cols=np.arange(lo+2,hi-1)
             outside=np.r_[np.arange(max(0,lo-8),max(0,lo-3)),np.arange(min(w,hi+4),min(w,hi+9))]
             if len(cols)>=8 and len(outside)>=8:
                 before=np.median(a[max(first,last-2):last+1,cols,:3].astype(float),axis=0)
@@ -331,61 +384,82 @@ def source_paper_tail(a,paper,proof,physical_end=None):
     if physical_end is not None:
         # Once geometry has independently located the real end, a variable
         # GrabCut ink fragment must not decide the source fitting interval.
-        last=h-1;height=h-first
-    start=int(first+.65*height);stop=last-max(10,int(.07*height));rows=np.arange(start,stop)
+        last=h-1
+        height=h-first
+    start=int(first+.65*height)
+    stop=last-max(10,int(.07*height))
+    rows=np.arange(start,stop)
     if len(rows)<16:raise ValueError('Paper tail has insufficient source rows')
-    lefts=[];rights=[]
+    lefts=[]
+    rights=[]
     for row in rows[:max(12,len(rows)//4)]:
         xx=np.flatnonzero(paper[row])
         if len(xx)>6 and len(xx)/(xx[-1]-xx[0]+1)>.9:
-            lefts.append(xx[0]);rights.append(xx[-1])
+            lefts.append(xx[0])
+            rights.append(xx[-1])
     if len(lefts)<8:raise ValueError('Paper tail lacks a continuous printed-label seed')
-    prior=[float(np.median(lefts)),float(np.median(rights))];width=prior[1]-prior[0]
+    prior=[float(np.median(lefts)),float(np.median(rights))]
+    width=prior[1]-prior[0]
     if not .015*w<width<.18*w:raise ValueError('Paper tail is not independently separated from the body')
     gray=cv2.cvtColor(a[...,:3],cv2.COLOR_RGB2GRAY).astype(float)
     gradient=np.gradient(ndimage.gaussian_filter(gray,(.6,.7)),axis=1)
-    fitted=[];evidence=[];middle=float(np.median(rows));radius=max(7,int(width*.17))
+    fitted=[]
+    evidence=[]
+    middle=float(np.median(rows))
+    radius=max(7,int(width*.17))
     for center,sign in zip(prior,[1,-1]):
-        centers=np.arange(max(1,int(center)-radius),min(w-2,int(center)+radius+1));best=None
+        centers=np.arange(max(1,int(center)-radius),min(w-2,int(center)+radius+1))
+        best=None
         for slope in np.linspace(-.16,.16,65):
             columns=np.rint(centers[None,:]+slope*(rows[:,None]-middle)).astype(int)
             values=sign*gradient[rows[:,None],columns]
             weight=np.exp(-.5*((centers-center)/(radius*.8))**2)
             score=(np.median(values,axis=0)+.35*np.percentile(values,25,axis=0))*weight
-            index=int(score.argmax());candidate=(float(score[index]),float(slope),float(centers[index]))
+            index=int(score.argmax())
+            candidate=(float(score[index]),float(slope),float(centers[index]))
             if best is None or candidate[0]>best[0]:best=candidate
-        strength,slope,center=best;predicted=center+slope*(rows-middle)
+        strength,slope,center=best
+        predicted=center+slope*(rows-middle)
         columns=np.rint(predicted[:,None]+np.arange(-2,3)).astype(int)
         values=sign*gradient[rows[:,None],columns]
-        measured=columns[np.arange(len(rows)),np.argmax(values,axis=1)];good=values.max(axis=1)>.7
+        measured=columns[np.arange(len(rows)),np.argmax(values,axis=1)]
+        good=values.max(axis=1)>.7
         if good.mean()<.6:raise ValueError('Paper tail side lacks independent source contrast')
         line,keep,error=_line(rows[good]+.5,measured[good].astype(float))
         if error>2.5 or keep.mean()<.6:raise ValueError('Paper tail side is not independently resolved')
         fitted.append(line);evidence.append(dict(coefficients=line.tolist(),source_support=float(good.mean()),
             residual_p95=float(error),median_strength=strength))
-    yy=np.arange(start,h)[:,None];xx=np.arange(w)[None,:]
-    left=np.polyval(fitted[0],yy+.5)-.6;right=np.polyval(fitted[1],yy+.5)+.6
+    yy=np.arange(start,h)[:,None]
+    xx=np.arange(w)[None,:]
+    left=np.polyval(fitted[0],yy+.5)-.6
+    right=np.polyval(fitted[1],yy+.5)+.6
     if np.any(right-left<width*.65) or np.any(right-left>width*1.35):
         raise ValueError('Paper tail source boundaries cross or diverge')
     # The terminal paper must still contain source print. A short label that
     # ends above the contact cannot turn a fitted strip of metal into paper.
     detail=ndimage.gaussian_filter1d(gray,3,axis=1)-gray
     terminal_rows=np.arange(max(start,h-max(12,min(32,int(.08*height)))),h)
-    inside=[];outside=[];visible_rows=0;printed_rows=0
+    inside=[]
+    outside=[]
+    visible_rows=0
+    printed_rows=0
     for row in terminal_rows:
         lo,hi=[int(round(np.polyval(line,row+.5))) for line in fitted]
         core=detail[row,max(0,lo+3):min(w,hi-2)]
         visible=a[row,max(0,lo+3):min(w,hi-2),3]>=128
         visible &= row<=ends[max(0,lo+3):min(w,hi-2)]
         if visible.sum()<8:continue
-        core=core[visible];visible_rows+=1;printed_rows+=int(np.sum(core>8)>=3)
+        core=core[visible]
+        visible_rows+=1
+        printed_rows+=int(np.sum(core>8)>=3)
         inside.extend(core.tolist())
         outside.extend(detail[row,max(0,lo-15):max(0,lo-4)].tolist())
         outside.extend(detail[row,min(w,hi+5):min(w,hi+16)].tolist())
     if (visible_rows<8 or printed_rows<visible_rows*.6 or not outside
             or np.percentile(inside,95)<np.percentile(outside,95)+3):
         raise ValueError('Paper tail continuation lacks independent terminal print evidence')
-    result=paper.copy();region=(xx>=left)&(xx<=right)&(a[start:h,:,3]>0)
+    result=paper.copy()
+    region=(xx>=left)&(xx<=right)&(a[start:h,:,3]>0)
     if physical_end is not None:region &= yy<=ends[None,:]
     vicinity=(xx>=min(prior)-radius*2)&(xx<=max(prior)+radius*2)
     result[start:h]=np.where(vicinity,region,result[start:h])
@@ -399,7 +473,9 @@ def source_paper_tail(a,paper,proof,physical_end=None):
 
 
 def paper_mask(image,face,resolve_end=True,source_tail=True):
-    a=np.array(image.convert('RGBA'));h,w=a.shape[:2];rgb=a[...,:3]
+    a=np.array(image.convert('RGBA'))
+    h,w=a.shape[:2]
+    rgb=a[...,:3]
     mask=np.zeros((h,w),bool)
     if face not in ('back','bottom'):return mask,dict(method='profile_no_label_face',components=[])
     hsv=cv2.cvtColor(rgb,cv2.COLOR_RGB2HSV)
@@ -408,22 +484,29 @@ def paper_mask(image,face,resolve_end=True,source_tail=True):
     if face=='bottom':
         # A white paper strip can touch a specular outer rail. Discover its
         # printed interior independently, rather than merging the whole rail.
-        band=max(2,int(h*.10));white[:band]=False;white[h-band:]=False
+        band=max(2,int(h*.10))
+        white[:band]=False
+        white[h-band:]=False
     opaque=a[...,3]>=128
-    widest=int(np.argmax(opaque.sum(axis=1)));body_x=np.flatnonzero(opaque[widest])
+    widest=int(np.argmax(opaque.sum(axis=1)))
+    body_x=np.flatnonzero(opaque[widest])
     if not len(body_x):raise ValueError('Paper detection requires visible phone foreground')
-    body_left,body_right=int(body_x[0]),int(body_x[-1]);body_width=body_right-body_left
+    body_left,body_right=int(body_x[0]),int(body_x[-1])
+    body_width=body_right-body_left
     n,labels,stats,centroids=cv2.connectedComponentsWithStats(white.astype(np.uint8),8)
-    selected=[];source_strip_edges=[]
+    selected=[]
+    source_strip_edges=[]
     for i in range(1,n):
-        x,y,bw,bh,area=map(int,stats[i]);cx,cy=centroids[i]
+        x,y,bw,bh,area=map(int,stats[i])
+        cx,cy=centroids[i]
         if area<max(20,.00012*h*w) or not .18*w<cx<.82*w:continue
         if face=='back' and not body_left+.15*body_width<cx<body_right-.15*body_width:continue
         if face=='back' and not (.008*w<bw<.18*w and bh>.02*h):continue
         if face=='bottom' and not (.008*w<bw<.18*w and bh>.20*h):continue
         component=(labels==i).astype(np.uint8)
         contours,_=cv2.findContours(component,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)
-        polygon=np.zeros_like(component);cv2.drawContours(polygon,contours,-1,1,cv2.FILLED)
+        polygon=np.zeros_like(component)
+        cv2.drawContours(polygon,contours,-1,1,cv2.FILLED)
         # Printed text/QR supplies a second cue; bright metal or a flash alone
         # cannot become a protected sticker.
         ink=(rgb.mean(axis=2)<110)&(polygon>0)
@@ -432,14 +515,20 @@ def paper_mask(image,face,resolve_end=True,source_tail=True):
             sy,sx=np.nonzero(component)
             # Fit the two actual paper sides from the white margins on source
             # rows. The signed print holes are filled, not painted or edited.
-            unique=np.unique(sy);lefts=np.array([sx[sy==r].min() for r in unique]);rights=np.array([sx[sy==r].max() for r in unique])
-            widths=rights-lefts+1;good=widths>=np.percentile(widths,65)
+            unique=np.unique(sy)
+            lefts=np.array([sx[sy==r].min() for r in unique])
+            rights=np.array([sx[sy==r].max() for r in unique])
+            widths=rights-lefts+1
+            good=widths>=np.percentile(widths,65)
             if good.sum()<max(8,h*.2):continue
-            lfit=np.polyfit(unique[good],lefts[good],1);rfit=np.polyfit(unique[good],rights[good],1)
+            lfit=np.polyfit(unique[good],lefts[good],1)
+            rfit=np.polyfit(unique[good],rights[good],1)
             source_strip_edges.append([lfit.tolist(),rfit.tolist()])
-            yy=np.arange(h)[:,None];xx=np.arange(w)[None,:]
+            yy=np.arange(h)[:,None]
+            xx=np.arange(w)[None,:]
             polygon=((xx>=np.polyval(lfit,yy)-.5)&(xx<=np.polyval(rfit,yy)+.5)&(a[...,3]>0)).astype(np.uint8)
-        mask|=polygon>0;selected.append(dict(box=[x,y,x+bw,y+bh],white_pixels=area,ink_pixels=int(ink.sum())))
+        mask|=polygon>0
+        selected.append(dict(box=[x,y,x+bw,y+bh],white_pixels=area,ink_pixels=int(ink.sum())))
     if not mask.any():
         try:recovered,proof=seeded_paper(a,face,resolve_end=resolve_end)
         except ValueError as error:
@@ -459,7 +548,8 @@ def paper_mask(image,face,resolve_end=True,source_tail=True):
 
 
 def source_color(image,mask):
-    a=np.array(image.convert('RGBA'));rgb=a[...,:3]
+    a=np.array(image.convert('RGBA'))
+    rgb=a[...,:3]
     samples=rgb[mask&(a[...,3]>=240)]
     if len(samples)<20:raise ValueError('Too few opaque material pixels')
     return np.median(samples,axis=0)
@@ -473,8 +563,10 @@ def save_mask(path, mask):
 def reference_box(a,mask):
     """Choose a complete, opaque source patch within this material only."""
     from .lighting_review import lightness
-    opaque=mask&(a[...,3]>=250);h,w=mask.shape
-    L=lightness(a[...,:3]);target=float(np.percentile(L[opaque],60)) if opaque.any() else 0
+    opaque=mask&(a[...,3]>=250)
+    h,w=mask.shape
+    L=lightness(a[...,:3])
+    target=float(np.percentile(L[opaque],60)) if opaque.any() else 0
     distance=ndimage.distance_transform_edt(opaque)
     for bh,bw in ((7,7),(12,3),(3,12),(24,1),(1,24)):
         if bh>h or bw>w:continue
@@ -482,26 +574,39 @@ def reference_box(a,mask):
         yy,xx=np.nonzero(valid)
         if not len(xx):continue
         score=np.abs(L[yy,xx]-target)-np.minimum(distance[yy,xx],6)*.05
-        i=int(np.argmin(score));y,x=int(yy[i]),int(xx[i])
-        y0=max(0,y-bh//2);x0=max(0,x-bw//2);y1=min(h,y0+bh);x1=min(w,x0+bw)
+        i=int(np.argmin(score))
+        y,x=int(yy[i]),int(xx[i])
+        y0=max(0,y-bh//2)
+        x0=max(0,x-bw//2)
+        y1=min(h,y0+bh)
+        x1=min(w,x0+bw)
         if opaque[y0:y1,x0:x1].all() and (y1-y0)*(x1-x0)>=20:return [x0,y0,x1,y1]
     raise ValueError('No complete opaque source reference patch for material domain')
 
 
 def front_metal(image, *, allow_partial=False):
     """Measure the glass/rim transition on four straight source edges."""
-    a=np.array(image.convert('RGBA'));h,w=a.shape[:2];opaque=a[...,3]>=128
+    a=np.array(image.convert('RGBA'))
+    h,w=a.shape[:2]
+    opaque=a[...,3]>=128
     distance=ndimage.distance_transform_edt(np.pad(a[...,3]>=128,1))[1:-1,1:-1]
-    y=np.arange(int(h*.30),int(h*.70));left=np.median(np.argmax(opaque[y],axis=1));right=np.median(w-1-np.argmax(opaque[y,::-1],axis=1))
+    y=np.arange(int(h*.30),int(h*.70))
+    left=np.median(np.argmax(opaque[y],axis=1))
+    right=np.median(w-1-np.argmax(opaque[y,::-1],axis=1))
     gray=cv2.cvtColor(a[...,:3],cv2.COLOR_RGB2GRAY).astype(float)
     g=np.gradient(ndimage.gaussian_filter1d(gray,.8,axis=1),axis=1)
-    profile=np.median(g[y],axis=0);transitions=[];support_checks=[]
-    x=np.arange(int(w*.30),int(w*.70));top=np.median(np.argmax(opaque[:,x],axis=0));bottom=np.median(h-1-np.argmax(opaque[::-1,x],axis=0))
+    profile=np.median(g[y],axis=0)
+    transitions=[]
+    support_checks=[]
+    x=np.arange(int(w*.30),int(w*.70))
+    top=np.median(np.argmax(opaque[:,x],axis=0))
+    bottom=np.median(h-1-np.argmax(opaque[::-1,x],axis=0))
     gy=np.gradient(ndimage.gaussian_filter1d(gray,.8,axis=0),axis=0)
     yprofile=np.median(gy[:,x],axis=1)
     for edge_index,(edge,sign,values_profile,extent) in enumerate(((left,1,profile,w),(right,-1,profile,w),(top,1,yprofile,h),(bottom,-1,yprofile,h))):
         offsets=np.arange(-2,max(8,int(w*.045)))
-        xx=np.rint(edge+sign*offsets).astype(int);xx=np.clip(xx,0,extent-1)
+        xx=np.rint(edge+sign*offsets).astype(int)
+        xx=np.clip(xx,0,extent-1)
         # The metal-to-glass transition darkens inwards. The opposite sign is
         # the transparent edge, while a deeper, weaker transition is the LCD
         # bezel and must not be included in the aluminum fitting mask.
@@ -540,8 +645,10 @@ def front_metal(image, *, allow_partial=False):
     # Photographing the bevel exposes different widths on the four edges.
     # Use the local contour normal to interpolate only around curved corners;
     # a side width must not extend across bottom glass or leave a top rim out.
-    dy,dx=np.gradient(ndimage.gaussian_filter(distance,3));total=np.maximum(np.abs(dx)+np.abs(dy),1e-8)
-    vertical=np.where(dx>=0,thickness[0],thickness[1]);horizontal=np.where(dy>=0,thickness[2],thickness[3])
+    dy,dx=np.gradient(ndimage.gaussian_filter(distance,3))
+    total=np.maximum(np.abs(dx)+np.abs(dy),1e-8)
+    vertical=np.where(dx>=0,thickness[0],thickness[1])
+    horizontal=np.where(dy>=0,thickness[2],thickness[3])
     local=(np.abs(dx)*vertical+np.abs(dy)*horizontal)/total
     observed = (a[...,3]>0)&(distance<=local)
     if allow_partial:
@@ -558,7 +665,8 @@ def rear_panel(image):
     the silhouette or alpha. Unsupported captures are rejected.
     """
     from scipy.signal import find_peaks
-    a=np.array(image.convert('RGBA'));h,w=a.shape[:2]
+    a=np.array(image.convert('RGBA'))
+    h,w=a.shape[:2]
     gray=cv2.cvtColor(a[...,:3],cv2.COLOR_RGB2GRAY).astype(float)
     ridge=ndimage.gaussian_filter(gray,3)-ndimage.gaussian_filter(gray,.6)
     vertical=np.percentile(ridge[int(h*.45):int(h*.70)],70,axis=0)
@@ -570,7 +678,8 @@ def rear_panel(image):
         if not len(peaks):raise ValueError('Rear panel boundary is uncertain')
         index=int(peaks[-1] if last else peaks[np.argmax(values[peaks])])+lo
         return index,float(profile[index])
-    left,ls=peak(vertical,.04,.13);right,rs=peak(vertical,.87,.96)
+    left,ls=peak(vertical,.04,.13)
+    right,rs=peak(vertical,.87,.96)
     top,ts=peak(horizontal,.27,.39,True)
     bottom_fallback=None
     try:
@@ -586,7 +695,8 @@ def rear_panel(image):
             radii=np.arange(int(w*.035),int(w*.2))
             scores=[]
             for r in radii:
-                xx=x+sx*r*(1-np.cos(angles));yy=y+sy*r*(1-np.sin(angles))
+                xx=x+sx*r*(1-np.cos(angles))
+                yy=y+sy*r*(1-np.sin(angles))
                 scores.append(float(ndimage.map_coordinates(ridge,[yy,xx],order=1).mean()))
             radius=int(radii[np.argmax(scores)])
             supported=not (max(scores)<2 or radius in (radii[0],radii[-1]))
@@ -657,9 +767,12 @@ def rear_panel(image):
         corners[i].update(measured_radius=corners[i]['radius'],radius=partner['radius'],
                           radius_source='mirrored_same_row_corner')
     # Fit corners independently: perspective can expose different radii.
-    yy,xx=np.indices((h,w));panel=(xx>=left)&(xx<=right)&(yy>=top)&(yy<=bottom)
+    yy,xx=np.indices((h,w))
+    panel=(xx>=left)&(xx<=right)&(yy>=top)&(yy<=bottom)
     for (x,y,sx,sy),c in zip([(left,top,1,1),(right,top,-1,1),(left,bottom,1,-1),(right,bottom,-1,-1)],corners):
-        r=c['radius'];cx=x+sx*r;cy=y+sy*r
+        r=c['radius']
+        cx=x+sx*r
+        cy=y+sy*r
         corner=((xx-cx)*sx<0)&((yy-cy)*sy<0)
         panel &= ~corner|((xx-cx)**2+(yy-cy)**2<=r*r)
     proof=dict(method='source_inset_panel_seam_v1',bounds=[left,top,right,bottom],
@@ -683,22 +796,31 @@ def rear_body_contour(image):
     saved image silhouette and editable button pixels are never cropped.
     """
     from scipy.optimize import linprog
-    a=np.array(image.convert('RGBA'));h,w=a.shape[:2];inside=a[...,3]>=128
+    a=np.array(image.convert('RGBA'))
+    h,w=a.shape[:2]
+    inside=a[...,3]>=128
     rows=np.arange(int(h*.12),int(h*.88),max(1,h//500))
     if len(rows)<60 or not inside[rows].any(axis=1).all():
         raise ValueError('Rear body lacks continuous source edges')
-    t=rows/h*2-1;X=np.column_stack([t*t,t,np.ones(len(t))]);n=len(rows)
+    t=rows/h*2-1
+    X=np.column_stack([t*t,t,np.ones(len(t))])
+    n=len(rows)
     edges=[np.argmax(inside,axis=1),w-1-np.argmax(inside[:,::-1],axis=1)]
-    virtual=inside.copy();proof=dict(method='source_body_quantile_contour_v1',sides={})
-    yy=np.arange(h);xx=np.arange(w)[None,:]
-    ramp=np.clip(np.minimum(yy-h*.12,h*.88-yy)/(h*.025),0,1);ramp=ramp*ramp*(3-2*ramp)
+    virtual=inside.copy()
+    proof=dict(method='source_body_quantile_contour_v1',sides={})
+    yy=np.arange(h)
+    xx=np.arange(w)[None,:]
+    ramp=np.clip(np.minimum(yy-h*.12,h*.88-yy)/(h*.025),0,1)
+    ramp=ramp*ramp*(3-2*ramp)
     for side,edge,q,sign in zip(('left','right'),edges,(.75,.25),(-1,1)):
         result=linprog(np.r_[np.zeros(3),np.full(n,q),np.full(n,1-q)],
             A_eq=np.column_stack([X,np.eye(n),-np.eye(n)]),b_eq=edge[rows],
             bounds=[(None,None)]*3+[(0,None)]*(2*n),method='highs')
         if not result.success:raise ValueError('Rear body contour fit failed')
-        coefficients=result.x[:3];curve=np.polyval(coefficients,yy/h*2-1)
-        residual=np.abs(edge[rows]-curve[rows]);support=float(np.mean(residual<=1.5))
+        coefficients=result.x[:3]
+        curve=np.polyval(coefficients,yy/h*2-1)
+        residual=np.abs(edge[rows]-curve[rows])
+        support=float(np.mean(residual<=1.5))
         if support<.55 or np.max(np.abs(edge[rows]-curve[rows]))>w*.025:
             raise ValueError('Rear body contour lacks independent source support')
         blended=edge+(curve-edge)*ramp
@@ -707,7 +829,8 @@ def rear_body_contour(image):
         virtual=np.where(strip&((ramp>0)[:,None]),replacement,virtual)
         protrusion=(sign*(edge-curve)>2)&(ramp>.99)
         protrusion=ndimage.binary_closing(protrusion,iterations=3)
-        components,count=ndimage.label(protrusion);ranges=[]
+        components,count=ndimage.label(protrusion)
+        ranges=[]
         for label in range(1,count+1):
             found=np.flatnonzero(components==label)
             if len(found)>=max(10,h*.012):ranges.append([int(found[0]),int(found[-1])+1])
@@ -724,14 +847,18 @@ def rear_camera_glass(a, remaining):
     """
     h,w=a.shape[:2]
     gray=cv2.cvtColor(a[...,:3],cv2.COLOR_RGB2GRAY)
-    upper=np.zeros((h,w),bool);upper[:int(h*.30)]=True
+    upper=np.zeros((h,w),bool)
+    upper[:int(h*.30)]=True
     upper_samples=gray[remaining&upper]
     p15=float(np.percentile(upper_samples,15)) if upper_samples.size else 35.
     dark=(gray<max(35.,p15))&remaining&upper
     n,labels,stats,_=cv2.connectedComponentsWithStats(dark.astype(np.uint8),8)
     glass=np.zeros((h,w),bool)
     interior=ndimage.binary_erosion(a[...,3]>=240,border_value=0)
-    accepted=[];outer_fragments=[];shadow_arcs=[];oversized_dark_merged=False
+    accepted=[]
+    outer_fragments=[]
+    shadow_arcs=[]
+    oversized_dark_merged=False
     for i in range(1,n):
         x,y,bw,bh,area=map(int,stats[i])
         if (bw>=.35*w or bh>=.35*w) and area>.02*w*w:
@@ -751,7 +878,8 @@ def rear_camera_glass(a, remaining):
             if occupancy < .50:
                 shadow_arcs.append(dict(evidence,source_box_occupancy=occupancy))
                 continue
-            glass|=component;accepted.append(evidence)
+            glass|=component
+            accepted.append(evidence)
     # On underexposed dark-anodized backs (e.g. deep blue where plateau metal
     # sits near 30-45 gray and p15 < 35), the 35-gray floor can merge plateau
     # metal with dark lens disks into one oversized component (>0.35*w).
@@ -784,7 +912,9 @@ def rear_camera_glass(a, remaining):
                               filled_pixels=int(component.sum()),outer_neighbourhood_pixels=0,
                               source_box_occupancy=float(occupancy),ring_contrast_gray=contrast,
                               sub_threshold_gray=sub_thr,detection='dark_plateau_separated_lens')
-                glass|=component;accepted.append(evidence);dark_metal_recovered.append(evidence)
+                glass|=component
+                accepted.append(evidence)
+                dark_metal_recovered.append(evidence)
     # On bright metallic backs (e.g. silver where plateau metal ~220+), the 3
     # large lenses alone occupy ~15% of the upper frame so p15 can bisect a
     # mid-dark LiDAR disk (~50-60 gray). Recover disjoint compact circular
@@ -816,7 +946,9 @@ def rear_camera_glass(a, remaining):
                               filled_pixels=int(component.sum()),outer_neighbourhood_pixels=0,
                               source_box_occupancy=float(occupancy),ring_contrast_gray=contrast,
                               detection='mid_contrast_dark_hardware')
-                glass|=component;accepted.append(evidence);mid_contrast_accepted.append(evidence)
+                glass|=component
+                accepted.append(evidence)
+                mid_contrast_accepted.append(evidence)
     # Bright glare inside a dark lens disk can exceed the fixed gray threshold
     # and leak outer glass into camera_surround. When camera_metal measures a
     # verified glass-to-metal inner edge overlapping an accepted glass disk,
@@ -874,10 +1006,16 @@ def _independent_rear_material_reference(image,side,edge,source):
 def propose_job(source,face,folder,companions=None,landmarks=None,protection_policy='sticker_only'):
     """Create fresh material masks/reference boxes for one geometry candidate."""
     from .auto_structure import antenna_rows,per_column_boundaries,hardware_ranges
-    image=Image.open(source).convert('RGBA');a=np.array(image);h,w=a.shape[:2]
-    folder=Path(folder);folder.mkdir(parents=True,exist_ok=False)
+    image=Image.open(source).convert('RGBA')
+    a=np.array(image)
+    h,w=a.shape[:2]
+    folder=Path(folder)
+    folder.mkdir(parents=True,exist_ok=False)
     if protection_policy not in ('sticker_only','none'):raise ValueError('Unknown automatic protection policy')
-    visible=a[...,3]>0;label_fit=np.zeros((h,w),bool);label_fit_proof=None;label_hint=None
+    visible=a[...,3]>0
+    label_fit=np.zeros((h,w),bool)
+    label_fit_proof=None
+    label_hint=None
     if protection_policy=='none' and face=='bottom':
         # User decision 2026-11-05: the bottom paper tail is lit together with
         # the frame metal. No paper/metal boundary is searched, so low-contrast
@@ -897,10 +1035,16 @@ def propose_job(source,face,folder,companions=None,landmarks=None,protection_pol
     else:paper,paper_proof=paper_mask(image,face)
     if protection_policy!='none' and face in ('back','bottom') and not paper.any():
         raise ValueError('This QC studio profile requires a resolved printed paper label on back/bottom')
-    paper &= visible;paper_path=save_mask(folder/'paper.png',paper)
-    remaining=visible&~paper;materials=[];proof={'paper':paper_proof};fit_masks={}
+    paper &= visible
+    paper_path=save_mask(folder/'paper.png',paper)
+    remaining=visible&~paper
+    materials=[]
+    proof={'paper':paper_proof}
+    fit_masks={}
     if face=='front':
-        remaining,rim=front_metal(image);remaining &= ~paper;proof['front_rim']=rim
+        remaining,rim=front_metal(image)
+        remaining &= ~paper
+        proof['front_rim']=rim
     if face in ('left','right'):
         if landmarks is not None:
             cfg=landmarks[face]
@@ -929,7 +1073,8 @@ def propose_job(source,face,folder,companions=None,landmarks=None,protection_pol
             region=(yy>=lines[2*i])&(yy<lines[2*i+1])&remaining
             materials.append(('antenna_'+str(i),region,[max(6,(rows[2*i+1]-rows[2*i])*.30),max(8,w*.20)]))
             remaining &= ~region
-        buttons,boxes=hardware_ranges(image,optional=True);proof.update(antenna=antenna_proof,hardware_boxes=boxes)
+        buttons,boxes=hardware_ranges(image,optional=True)
+        proof.update(antenna=antenna_proof,hardware_boxes=boxes)
         # Structural locking boxes intentionally include weak edge fragments;
         # they must never be used as material labels or independent color islands.
         from .side_material import lighting_hardware
@@ -943,7 +1088,8 @@ def propose_job(source,face,folder,companions=None,landmarks=None,protection_pol
                 notice='按键候选跨入天线或贴纸，沿用实拍位置及边框光照'
                 proof['button_lighting_notice']=notice
                 continue
-            name=f'hardware_{index}';hw |= region
+            name=f'hardware_{index}'
+            hw |= region
             materials.append((name,region,[max(6,h*.012),max(2,w*.08)]))
             # Fit each component from its own interior; a groove or a separate
             # dark control cannot determine another button's illumination.
@@ -962,11 +1108,14 @@ def propose_job(source,face,folder,companions=None,landmarks=None,protection_pol
         # Camera glass/flash components are distinct from aluminum and do not
         # enter metal fitting. Shape + position are required, not darkness alone.
         glass,glass_proof=rear_camera_glass(a,remaining)
-        remaining &= ~glass;proof['camera_glass_pixels']=int(glass.sum())
+        remaining &= ~glass
+        proof['camera_glass_pixels']=int(glass.sum())
         proof['camera_glass_source_separation']=glass_proof
         body_contour,body_proof=rear_body_contour(image)
-        body_path=save_mask(folder/'body-contour.png',body_contour);proof['rear_body_contour']=body_proof
-        distance=ndimage.distance_transform_edt(np.pad(a[...,3]>=128,1))[1:-1,1:-1];rim=remaining&(distance<=max(8,w*.035))
+        body_path=save_mask(folder/'body-contour.png',body_contour)
+        proof['rear_body_contour']=body_proof
+        distance=ndimage.distance_transform_edt(np.pad(a[...,3]>=128,1))[1:-1,1:-1]
+        rim=remaining&(distance<=max(8,w*.035))
         # Rear plastic antenna bars must never enter the aluminum illumination
         # field. Reuse complete frozen source evidence when available; otherwise
         # classify from this rear image's existing three-window consensus.
@@ -975,11 +1124,15 @@ def propose_job(source,face,folder,companions=None,landmarks=None,protection_pol
         if complete_landmarks and companions is None:
             raise ValueError('Current same-SKU geometry companions required for rear material classification')
         middle=a[int(h*.25):int(h*.75),:,3]>=128
-        left=int(np.median(np.argmax(middle,axis=1)));right=int(np.median(w-1-np.argmax(middle[:,::-1],axis=1)))
-        rear_proof={};yy=np.arange(h)[:,None];xx=np.arange(w)[None,:]
+        left=int(np.median(np.argmax(middle,axis=1)))
+        right=int(np.median(w-1-np.argmax(middle[:,::-1],axis=1)))
+        rear_proof={}
+        yy=np.arange(h)[:,None]
+        xx=np.arange(w)[None,:]
         for side in ('left','right'):
             if complete_landmarks:
-                side_image=Image.open(companions[side]).convert('RGBA');sw=side_image.width
+                side_image=Image.open(companions[side]).convert('RGBA')
+                sw=side_image.width
                 side_cfg=landmarks[side]
                 if side_cfg['source_sha256']!=digest(companions[side]):raise ValueError('Rear companion landmarks belong to another side source')
                 detection=side_image
@@ -1003,7 +1156,8 @@ def propose_job(source,face,folder,companions=None,landmarks=None,protection_pol
                 region=rim&side_columns&(yy>=br[2*i])&(yy<br[2*i+1])
                 if np.count_nonzero(region&(a[...,3]>=240))<20:raise ValueError('Rear plastic strip has insufficient independent material samples')
                 materials.append((f'rear_antenna_{side}_{i}',region,[max(6,(br[2*i+1]-br[2*i])*.5),max(8,w*.006)]))
-                remaining &= ~region;rim &= ~region
+                remaining &= ~region
+                rim &= ~region
             rear_proof[side]=dict(antenna_rows=br,signal_columns=xr,measurement=brproof,
                 rear_source_sha256=digest(source),shared_geometry_landmarks=complete_landmarks)
             if complete_landmarks:
@@ -1025,7 +1179,9 @@ def propose_job(source,face,folder,companions=None,landmarks=None,protection_pol
         bottom_gap=remaining&~rim&~panel&(yy>panel_proof['bounds'][3])
         if bottom_gap.any():
             rim=rim|bottom_gap
-        if rim.sum()>=30:materials.append(('rear_perimeter',rim,[max(6,h*.012),max(2,w*.004)]));remaining &= ~rim
+        if rim.sum()>=30:
+            materials.append(('rear_perimeter',rim,[max(6,h*.012),max(2,w*.004)]))
+            remaining &= ~rim
         proof['rear_panel']=panel_proof
         from .rear_lighting_features import dark_rear_mark
         mark,mark_proof=dark_rear_mark(a,panel&~label_fit)
@@ -1034,7 +1190,9 @@ def propose_job(source,face,folder,companions=None,landmarks=None,protection_pol
             fit_masks['main_surface']=panel&remaining&~mark
             mark_path=save_mask(folder/'rear-mark-fit-exclusion.png',mark)
         camera=remaining&~panel
-        if camera.sum()>=30:materials.append(('camera_surround',camera,[max(6,h*.015),max(6,w*.02)]));remaining &= ~camera
+        if camera.sum()>=30:
+            materials.append(('camera_surround',camera,[max(6,h*.015),max(6,w*.02)]))
+            remaining &= ~camera
     if remaining.sum()>=30 and face=='bottom' and protection_policy=='none':
         fit=remaining&~bottom_fit_exclusion
         if np.count_nonzero(fit&(a[...,3]>=240))>=20:fit_masks['main_surface']=fit
@@ -1043,7 +1201,8 @@ def propose_job(source,face,folder,companions=None,landmarks=None,protection_pol
     label_components=[]
     if protection_policy=='none' and label_fit.any():
         from .lighting import engine
-        render=engine('aluminum');revised=[]
+        render=engine('aluminum')
+        revised=[]
         for name,region,sigma in materials:
             source_fit=fit_masks.get(name,region)&~label_fit&(a[...,3]>=240)
             label_part=region&label_fit
@@ -1054,19 +1213,24 @@ def propose_job(source,face,folder,companions=None,landmarks=None,protection_pol
             unsupported=region&(render.gaussian(source_fit.astype(float),sigma)<.008)
             if (name!='rear_perimeter' and np.any(unsupported&label_part)
                     and np.count_nonzero(label_part&(a[...,3]>=240))>=20):
-                key='label_component_'+str(len(label_components));revised.append((name,region&~label_part,sigma))
-                label_components.append((key,label_part,sigma));fit_masks[key]=label_part
+                key='label_component_'+str(len(label_components))
+                revised.append((name,region&~label_part,sigma))
+                label_components.append((key,label_part,sigma))
+                fit_masks[key]=label_part
                 if name in fit_masks:fit_masks[name]&=~label_part
             else:revised.append((name,region,sigma))
         materials=[item for item in revised if item[1].any()]+label_components
-    domains=[];allowed=np.zeros((h,w),bool)
+    domains=[]
+    allowed=np.zeros((h,w),bool)
     for name,region,sigma in materials:
         if np.count_nonzero(region&(a[...,3]>=240))<20:raise ValueError('Material region has no reliable fit samples: '+name)
         reference_region=fit_masks.get(name,region)
         if protection_policy=='none' and not name.startswith('label_component_'):
             reference_region=reference_region&~label_fit
             fit_masks[name]=reference_region
-        ref=reference_box(a,reference_region);mp=save_mask(folder/(name+'.png'),region);allowed|=region
+        ref=reference_box(a,reference_region)
+        mp=save_mask(folder/(name+'.png'),region)
+        allowed|=region
         domains.append(dict(name=name,mask=mp,reference_boxes=[ref],sigma=sigma,
             strength=[.72,0,0],feather=0,correction_smooth=1.5))
         if name in fit_masks:
@@ -1128,7 +1292,8 @@ def propose_job(source,face,folder,companions=None,landmarks=None,protection_pol
         if face=='front':
             reliable=region&(a[...,3]>=240)
             distances=ndimage.distance_transform_edt(~reliable)[region&(a[...,3]>=128)]
-            shoulder=float(distances.max());shoulder_limit=max(8,w*.045)
+            shoulder=float(distances.max())
+            shoulder_limit=max(8,w*.045)
             # 2026-11-09: a stand contact can thin the rim to a few soft pixels
             # far from opaque metal. Tolerate the same isolated count used for
             # unsupported contour pixels; a real missing rim stays rejected.
@@ -1154,7 +1319,8 @@ def propose_job(source,face,folder,companions=None,landmarks=None,protection_pol
     if protection_policy=='none':
         label_path=save_mask(folder/'source-label-fit-exclusion.png',label_fit)
         view['source_label_fit_exclusion_mask']=label_path
-        proof['protection_policy']='none';proof['protected_zone_pixels']=0
+        proof['protection_policy']='none'
+        proof['protected_zone_pixels']=0
         proof['source_label_fit_exclusion']=dict(path=label_path,pixels=int(label_fit.sum()),source_analysis=label_fit_proof,
             editable_label_pixels=int((label_fit&allowed).sum()),hard_pixel_protection=False)
         if label_hint is not None:
@@ -1183,11 +1349,14 @@ def propose_job(source,face,folder,companions=None,landmarks=None,protection_pol
     if face=='back':
         perimeter=next(d for d in domains if d['name']=='rear_perimeter')
         contour=perimeter.get('source_body_contour',{})
-        region=np.zeros((h,w),bool);metal=np.array(Image.open(perimeter['mask']).convert('L'))>0
+        region=np.zeros((h,w),bool)
+        metal=np.array(Image.open(perimeter['mask']).convert('L'))>0
         for side,entry in contour.get('sides',{}).items():
             for lo,hi in entry.get('protrusion_rows',[]):
-                witness=metal&(a[...,3]>=240);padding=max(20,int(h*.015))
-                witness[:max(0,lo-padding)]=False;witness[min(h,hi+padding):]=False
+                witness=metal&(a[...,3]>=240)
+                padding=max(20,int(h*.015))
+                witness[:max(0,lo-padding)]=False
+                witness[min(h,hi+padding):]=False
                 if side=='left':witness[:,w//2:]=False
                 else:witness[:,:w//2]=False
                 region|=witness
@@ -1202,9 +1371,13 @@ def propose_job(source,face,folder,companions=None,landmarks=None,protection_pol
 def lighting_scope(source,face,job,folder):
     """Freeze source-relative perimeter/local effect witnesses before correction."""
     from .lighting_review import ZONES,lightness,validate_spec
-    image=Image.open(source).convert('RGBA');a=np.array(image);h,w=a.shape[:2]
-    folder=Path(folder);folder.mkdir(parents=True,exist_ok=False)
-    view=job['views'][0];domains={d['name']:d for d in view['domains']}
+    image=Image.open(source).convert('RGBA')
+    a=np.array(image)
+    h,w=a.shape[:2]
+    folder=Path(folder)
+    folder.mkdir(parents=True,exist_ok=False)
+    view=job['views'][0]
+    domains={d['name']:d for d in view['domains']}
     spec=dict(source_sha256=digest(source),action='aluminum',reason='Fresh source-derived aluminum QC studio profile',
         mode='perimeter' if face in ('front','back') else 'regional',protection_policy=view.get('protection_policy','sticker_only'),sticker_mask=view['sticker_mask'],local_checks={})
     label_fit=(np.array(Image.open(view['source_label_fit_exclusion_mask']).convert('L'))>0 if view.get('source_label_fit_exclusion_mask') else np.zeros((h,w),bool))
@@ -1214,14 +1387,16 @@ def lighting_scope(source,face,job,folder):
     def target(name):
         # A conservative rendering proposal cannot weaken its independently
         # source-bound acceptance target (for example the V2 rear perimeter).
-        boxes=domains[name].get('acceptance_reference_boxes',domains[name]['reference_boxes']);values=[]
+        boxes=domains[name].get('acceptance_reference_boxes',domains[name]['reference_boxes'])
+        values=[]
         for x0,y0,x1,y1 in boxes:values.append(float(np.median(lightness(a[y0:y1,x0:x1,:3]))))
         return float(np.median(values))
     normal_target=None
     profile_name='main_surface' if face=='front' else 'rear_perimeter'
     if face in ('front','back') and domains[profile_name].get('reference_profile')=='contour_depth':
         from .lighting import engine
-        module=engine('aluminum');metal=domain_mask(profile_name)
+        module=engine('aluminum')
+        metal=domain_mask(profile_name)
         normal_target,profile_info=module.contour_depth_reference(module.rgb_to_lab(a[...,:3]),metal&(a[...,3]>=240),a[...,3])
         spec['source_normal_reference_profile']=profile_info
     def point_witness(material,x,y,name,minimum):
@@ -1232,8 +1407,11 @@ def lighting_scope(source,face,job,folder):
         populations=ndimage.uniform_filter(candidates.astype(float),size=11,mode='constant')*121
         yy,xx=np.nonzero(candidates&(populations>=20-1e-6))
         if not len(xx):raise ValueError('Effect witness has no opaque source material')
-        idx=int(np.argmin((xx-x)**2+(yy-y)**2));cx,cy=int(xx[idx]),int(yy[idx])
-        rr=np.zeros((h,w),bool);rr[max(0,cy-5):min(h,cy+6),max(0,cx-5):min(w,cx+6)]=True;rr &= candidates
+        idx=int(np.argmin((xx-x)**2+(yy-y)**2))
+        cx,cy=int(xx[idx]),int(yy[idx])
+        rr=np.zeros((h,w),bool)
+        rr[max(0,cy-5):min(h,cy+6),max(0,cx-5):min(w,cx+6)]=True
+        rr &= candidates
         if rr.sum()<20:raise ValueError('Too few independent source effect pixels')
         if normal_target is not None:minimum=float(np.median(normal_target[rr]))
         source_values=lightness(a[...,:3])[rr]
@@ -1258,21 +1436,27 @@ def lighting_scope(source,face,job,folder):
             max_L=min(100.,max(minimum,source_L)+25.),source_before_L=source_L,source_reference_L=minimum,
             bounds_basis='source-relative corruption guard; does not certify removal of black borders')
     if face in ('front','back'):
-        name='rear_perimeter' if face=='back' else 'main_surface';metal=domain_mask(name)
+        name='rear_perimeter' if face=='back' else 'main_surface'
+        metal=domain_mask(name)
         spec.update(required_metal_mask=save_mask(folder/'required-metal.png',metal),
             reference_basis='Current source material patches; L bounds relative to this face, no shared color/SKU threshold',zones={})
-        visible=a[...,3]>0;yy,xx=np.nonzero(visible);x0,x1,y0,y1=int(xx.min()),int(xx.max()),int(yy.min()),int(yy.max())
+        visible=a[...,3]>0
+        yy,xx=np.nonzero(visible)
+        x0,x1,y0,y1=int(xx.min()),int(xx.max()),int(yy.min()),int(yy.max())
         points={'left':(x0+3,(y0+y1)/2),'right':(x1-3,(y0+y1)/2),
             'top':((x0+x1)/2,y0+3),'bottom':((x0+x1)/2,y1-3),
             'top_left':(x0+6,y0+6),'top_right':(x1-6,y0+6),
             'bottom_left':(x0+6,y1-6),'bottom_right':(x1-6,y1-6)}
         for zone in ZONES:spec['zones'][zone]=point_witness(metal,*points[zone],zone,target(name))
     if face=='back' and domains['rear_perimeter'].get('source_body_contour'):
-        metal=domain_mask('rear_perimeter');opaque=metal&(a[...,3]>=240)
+        metal=domain_mask('rear_perimeter')
+        opaque=metal&(a[...,3]>=240)
         for side,entry in domains['rear_perimeter']['source_body_contour']['sides'].items():
             for index,(lo,hi) in enumerate(entry['protrusion_rows']):
-                witness=opaque.copy();padding=max(20,int(h*.015))
-                witness[:max(0,lo-padding)]=False;witness[min(h,hi+padding):]=False
+                witness=opaque.copy()
+                padding=max(20,int(h*.015))
+                witness[:max(0,lo-padding)]=False
+                witness[min(h,hi+padding):]=False
                 if side=='left':witness[:,w//2:]=False
                 else:witness[:,:w//2]=False
                 key=f'rear_button_{side}_{index}'
@@ -1290,7 +1474,8 @@ def lighting_scope(source,face,job,folder):
         for name in ('camera_surround','main_surface'):
             interior |= ndimage.binary_erosion(domain_mask(name),iterations=4)
         interior &= a[...,3]>=240
-        y=int(h*.30);half=max(12,int(h*.008))
+        y=int(h*.30)
+        half=max(12,int(h*.008))
         for name,lo,hi in [('rear_upper_join_left',.06,.22),('rear_upper_join_center',.30,.70),('rear_upper_join_right',.78,.94)]:
             witness=np.zeros((h,w),bool)
             witness[max(0,y-half):min(h,y+half+1),int(w*lo):int(w*hi)]=True
@@ -1409,12 +1594,14 @@ def lighting_scope(source,face,job,folder):
         # declared source transition support rather than a guessed wider box.
         metal=domain_mask('main_surface')
         for band in view.get('antenna_boundary_bands',[]):
-            name=f'antenna_{band}';material=domain_mask(name)
+            name=f'antenna_{band}'
+            material=domain_mask(name)
             config=next(c for c in view['correction_blends'] if c['boundary_domain']==name)
             seam=(material&ndimage.binary_dilation(metal))|(metal&ndimage.binary_dilation(material))
             transition=ndimage.distance_transform_edt(~seam)<3*config['sigma']
             transition_path=save_mask(folder/(name+'-source-transition.png'),transition&(material|metal))
-            yy=np.arange(h)[:,None];band_y=np.nonzero(material)[0]
+            yy=np.arange(h)[:,None]
+            band_y=np.nonzero(material)[0]
             for edge,columns in [('left',np.arange(w)<w*.22),('right',np.arange(w)>=w*.78)]:
                 witness=metal&(a[...,3]>=240)&~transition&columns[None,:]
                 witness &= (yy>=int(band_y.min())-18)&(yy<=int(band_y.max())+18)
@@ -1424,9 +1611,12 @@ def lighting_scope(source,face,job,folder):
                     step_axis=0,percentile=10,source_transition_mask=transition_path,
                     bounds_basis='Paired source antenna endpoint pure metal; actual mixed-material field support excluded, every remaining pair checked')
         for name in ('antenna_0','antenna_1'):
-            material=domain_mask(name);yy,xx=np.nonzero(material&(a[...,3]>=240));middle=float(np.median(yy))
+            material=domain_mask(name)
+            yy,xx=np.nonzero(material&(a[...,3]>=240))
+            middle=float(np.median(yy))
             for end,x in [('left',w*.12),('right',w*.88)]:
-                key=name+'_'+end;spec['local_checks'][key]=point_witness(material,x,middle,key,target(name))
+                key=name+'_'+end
+                spec['local_checks'][key]=point_witness(material,x,middle,key,target(name))
         # Full components, including both caps and rails, must be checked in
         # both directions. A clean surrounding strip cannot certify a button.
         for name in domains:
@@ -1440,7 +1630,8 @@ def lighting_scope(source,face,job,folder):
                     bounds_basis='Complete source-supported hardware component; added L continuity with source texture subtracted')
             fit=np.asarray(Image.open(domains[name]['fit_mask']).convert('L'))>0
             fit &= material
-            source_median=float(np.median(lightness(a[...,:3])[fit]));reference=target(name)
+            source_median=float(np.median(lightness(a[...,:3])[fit]))
+            reference=target(name)
             spec['local_checks'][name+'_reference']=dict(mask=save_mask(folder/(name+'-reference.png'),fit),
                 percentile=50,min_L=max(0.,min(source_median,reference)-5.),
                 max_L=min(100.,max(source_median,reference)+5.),

@@ -16,7 +16,8 @@ def per_column_boundaries(image,rows):
     and band revisions); the glass-back route keeps this tracer so its
     reviewed source mapping stays unchanged.
     """
-    a=np.array(image.convert('RGBA'));h,w=a.shape[:2]
+    a=np.array(image.convert('RGBA'))
+    h,w=a.shape[:2]
     colors=gaussian_filter1d(a[...,:3].astype(float).mean(axis=2),1.,axis=0)
     gradient=np.gradient(colors,axis=0)
     center_gradient=np.gradient(gaussian_filter1d(gray_signal(a,[int(w*.4),int(w*.6)]),1.))
@@ -24,7 +25,8 @@ def per_column_boundaries(image,rows):
     band_widths=[rows[1]-rows[0]]*2+[rows[3]-rows[2]]*2
     for i,(row,width) in enumerate(zip(rows,band_widths)):
         radius=max(7,int(np.ceil(width*.6)))
-        lo=max(1,row-radius);hi=min(h-1,row+radius+1)
+        lo=max(1,row-radius)
+        hi=min(h-1,row+radius+1)
         if i:lo=max(lo,int(np.ceil((rows[i-1]+row)/2)))
         if i<len(rows)-1:hi=min(hi,int(np.floor((row+rows[i+1])/2))+1)
         # Follow the same signed material transition across the strip.
@@ -34,7 +36,8 @@ def per_column_boundaries(image,rows):
         peaks=lo+np.argmax(response[lo:hi],axis=0)
         reliable=(a[peaks,np.arange(w),3]>=128)&(response[peaks,np.arange(w)]>.5)
         if reliable.sum()<w*.6:raise ValueError('Too few supported antenna columns')
-        x=np.arange(w);line=np.interp(x,x[reliable],peaks[reliable].astype(float))
+        x=np.arange(w)
+        line=np.interp(x,x[reliable],peaks[reliable].astype(float))
         line=gaussian_filter1d(median_filter(line,size=5),1.)
         lines.append(line)
     result=np.array(lines)
@@ -46,11 +49,14 @@ def per_column_boundaries(image,rows):
 
 def gradient_peak(gradient, target, sign, radius=4):
     """Subpixel extremum; the target only bounds the independent RGB search."""
-    start=max(1,int(target)-radius);end=min(len(gradient)-1,int(target)+radius+1)
-    response=gradient*sign;k=start+int(np.argmax(response[start:end]))
+    start=max(1,int(target)-radius)
+    end=min(len(gradient)-1,int(target)+radius+1)
+    response=gradient*sign
+    k=start+int(np.argmax(response[start:end]))
     if k in (start,end-1) or response[k]<.5:
         raise ValueError('Antenna boundary is ambiguous in the independent RGB search')
-    a,b,c=response[k-1:k+2];den=a-2*b+c
+    a,b,c=response[k-1:k+2]
+    den=a-2*b+c
     return float(k+(.5*(a-c)/den if abs(den)>1e-9 else 0.))
 
 
@@ -62,8 +68,10 @@ def _rear_antennas(image, *, reflective_rim=False, refine_bands=('upper','lower'
     contour and require agreement across three independent inward tracks.
     Rear-view image left is the phone's right (power/camera-control) side.
     """
-    a=np.asarray(image.convert('RGBA'));h,w=a.shape[:2]
-    gray=a[...,:3].mean(2);scale=w/988
+    a=np.asarray(image.convert('RGBA'))
+    h,w=a.shape[:2]
+    gray=a[...,:3].mean(2)
+    scale=w/988
     result={}
     for edge_name,side in [('left','right'),('right','left')]:
         if side not in sides:
@@ -92,13 +100,16 @@ def _rear_antennas(image, *, reflective_rim=False, refine_bands=('upper','lower'
                 sig=ndimage.map_coordinates(gray,[np.arange(h),xs],order=1,mode='nearest')
                 tracks.append(ndimage.gaussian_filter1d(sig,max(.7,h/2058)))
         consensus=np.median(tracks,axis=0)
-        rows=[];proof=[]
+        rows=[]
+        proof=[]
         for band,(lo,hi) in zip(('upper','lower'),[(int(h*.065),int(h*.16)),(int(h*.84),int(h*.94))]):
             if band not in bands:
                 continue
             def pairs(sig,start,end):
-                grad=np.gradient(sig);found=[]
-                pad=max(2,round(h*.001));span=max(pad+2,round(h*.004))
+                grad=np.gradient(sig)
+                found=[]
+                pad=max(2,round(h*.001))
+                span=max(pad+2,round(h*.004))
                 for y in range(start,end):
                     for width in range(max(5,round(h*.0044)),round(h*.0115)+1):
                         z=y+width
@@ -109,7 +120,8 @@ def _rear_antennas(image, *, reflective_rim=False, refine_bands=('upper','lower'
                             found.append((float(strength*2+contrast*.3),y,z,contrast))
                 if not found:raise ValueError('Rear rim antenna lacks two source-supported boundaries')
                 return max(found)
-            best=pairs(consensus,lo,hi);_,y,z,contrast=best
+            best=pairs(consensus,lo,hi)
+            _,y,z,contrast=best
             # A competing, spatially separate feature must not be comparable.
             alternatives=[]
             for start,end in [(lo,max(lo,y-30)),(min(hi,z+30),hi)]:
@@ -118,11 +130,15 @@ def _rear_antennas(image, *, reflective_rim=False, refine_bands=('upper','lower'
                     except ValueError:pass
             if alternatives and max(alternatives)>.8*best[0]:
                 raise ValueError('Rear rim antenna has an ambiguous competing feature')
-            measured=[];subpixel=[]
+            measured=[]
+            subpixel=[]
             for sig in tracks:
-                grad=np.gradient(sig);local=[]
+                grad=np.gradient(sig)
+                local=[]
                 for target,sign in [(y,1),(z,-1)]:
-                    radius=max(3,round(h*.002));start=target-radius;end=target+radius+1
+                    radius=max(3,round(h*.002))
+                    start=target-radius
+                    end=target+radius+1
                     row=start+int(np.argmax(grad[start:end]*sign))
                     if row in (start,end-1) or grad[row]*sign<1.5:
                         raise ValueError('Rear antenna boundary not supported across independent rim tracks')
@@ -345,7 +361,8 @@ def _projected_section(signal, gradient, alpha, row, end, flank):
             sg*gradient[row,-1],-sg*gradient[end,-1])>1.5:
         return None
     strip=np.arange(signal.shape[1]-1)
-    positions=[];weights=[]
+    positions=[]
+    weights=[]
     # Only use opaque metal samples throughout this particular observation.
     opaque=alpha[row-flank:end+flank+1].min(axis=0)>200
     for offset in range(3):
@@ -362,13 +379,15 @@ def _projected_section(signal, gradient, alpha, row, end, flank):
         slopes=min(gradient[row,cols]@axis,-gradient[end,cols]@axis)
         if contrast<7 or slopes<1.5 or abs((after[cols]-before[cols])@axis)>contrast:
             return None
-        lo=row-4;hi=end+5
+        lo=row-4
+        hi=end+5
         profile=gradient[lo:hi,cols]@axis
         try:
             pair=[lo+gradient_peak(profile,row-lo,1,radius=3),lo+gradient_peak(profile,end-lo,-1,radius=3)]
         except ValueError:
             return None
-        positions.append(pair);weights.append(contrast+2*slopes)
+        positions.append(pair)
+        weights.append(contrast+2*slopes)
     positions=np.asarray(positions)
     if np.ptp(positions,axis=0).max()>2:
         return None
@@ -594,22 +613,35 @@ def _matched_ridge_partner(image, side):
 
 def _ridge_height_and_area(image, side):
     """Measure each ridge interruption with channel peaks and integrated metal brightness."""
-    a=np.asarray(image.convert('RGBA'));a=a[:,::-1] if side=='left' else a
-    h,w=a.shape[:2];yy=np.arange(h);edge=ndimage.gaussian_filter1d(ndimage.median_filter(np.argmax(a[...,3]>200,axis=1).astype(float),7),2.)
-    ridge=_native_ridge(a,edge);xx=edge[:,None]+ridge[:,None]+np.arange(-3,4);yc=np.broadcast_to(yy[:,None],xx.shape)
+    a=np.asarray(image.convert('RGBA'))
+    a=a[:,::-1] if side=='left' else a
+    h,w=a.shape[:2]
+    yy=np.arange(h)
+    edge=ndimage.gaussian_filter1d(ndimage.median_filter(np.argmax(a[...,3]>200,axis=1).astype(float),7),2.)
+    ridge=_native_ridge(a,edge)
+    xx=edge[:,None]+ridge[:,None]+np.arange(-3,4)
+    yc=np.broadcast_to(yy[:,None],xx.shape)
     rgb=np.array([ndimage.map_coordinates(a[...,c].astype(float),[yc,xx],order=1) for c in range(3)]).transpose(1,2,0)
     peaks=rgb[:,2:5].max(axis=1)
     area=rgb[:,1:6].mean(axis=(1,2))
-    sig=ndimage.gaussian_filter1d(np.column_stack((peaks,area)),1.,axis=0);grad=np.gradient(sig,axis=0);opts=[]
+    sig=ndimage.gaussian_filter1d(np.column_stack((peaks,area)),1.,axis=0)
+    grad=np.gradient(sig,axis=0)
+    opts=[]
     glass=a[yy,np.clip(np.rint(edge+26*w/988).astype(int),0,w-1),:3].mean(axis=1)
     def av(samples,indices):
         return samples[indices].mean(axis=1)
     for lo,hi in ((.065,.16),(.84,.94)):
-        found=[];margin=max(5,round(.003*h));starts=np.arange(round(lo*h),round(hi*h))
+        found=[]
+        margin=max(5,round(.003*h))
+        starts=np.arange(round(lo*h),round(hi*h))
         for span in range(round(.0044*h),round(.0115*h)+1):
             ends=starts+span
-            mids=starts[:,None]+np.arange(2,span-1);pre=starts[:,None]-np.arange(2,margin+2);post=ends[:,None]+np.arange(2,margin+2)
-            inner=av(sig,mids);outer1=av(sig,pre);outer2=av(sig,post)
+            mids=starts[:,None]+np.arange(2,span-1)
+            pre=starts[:,None]-np.arange(2,margin+2)
+            post=ends[:,None]+np.arange(2,margin+2)
+            inner=av(sig,mids)
+            outer1=av(sig,pre)
+            outer2=av(sig,post)
             diff=np.minimum(outer1-inner,outer2-inner)
             strength=np.minimum(-grad[starts],grad[ends])
             supported=(diff>8)&(strength>1.5)&(diff>2*np.maximum(sig[pre].std(axis=1),sig[post].std(axis=1)))
@@ -619,11 +651,13 @@ def _ridge_height_and_area(image, side):
             valid=(supported[:,:3].sum(axis=1)>=2)&supported[:,3]&(np.minimum(av(prom,pre),av(prom,post))>12)
             valid &= (abs(av(glass,mids)-.5*(av(glass,pre)+av(glass,post)))<np.maximum(6,.45*diff[:,-1]))
             for idx in np.flatnonzero(valid):
-                cols=np.flatnonzero(supported[idx]);y,z=starts[idx],ends[idx]
+                cols=np.flatnonzero(supported[idx])
+                y,z=starts[idx],ends[idx]
                 try:pos=np.array([[gradient_peak(grad[:,c],y,-1,3),gradient_peak(grad[:,c],z,1,3)] for c in cols])
                 except ValueError:continue
                 if np.ptp(pos,axis=0).max()>2:continue
-                st=float(np.median(diff[idx,cols]+2*strength[idx,cols]));found.append((st,np.median(pos,axis=0),pos))
+                st=float(np.median(diff[idx,cols]+2*strength[idx,cols]))
+                found.append((st,np.median(pos,axis=0),pos))
         keep=[]
         for o in sorted(found,key=lambda x:-x[0]):
             if all(np.max(abs(o[1]-p[1]))>1 for p in keep):keep.append(o)
@@ -769,13 +803,16 @@ def rear_antennas(image, *, refine_bands=('upper','lower'), sides=('left','right
     return result
 
 def hardware(image,side):
-    a=np.asarray(image.convert('RGBA'));h,w=a.shape[:2]
+    a=np.asarray(image.convert('RGBA'))
+    h,w=a.shape[:2]
     gray=cv2.cvtColor(a[...,:3],cv2.COLOR_RGB2GRAY)
     boxes=[]
     for threshold in (130,160):
         mask=((gray<threshold)&(a[...,3]>=240)).astype('uint8')
-        mask[:int(h*.15)]=0;mask[int(h*.85):]=0
-        mask[:,:int(w*.2)]=0;mask[:,int(w*.8):]=0
+        mask[:int(h*.15)]=0
+        mask[int(h*.85):]=0
+        mask[:,:int(w*.2)]=0
+        mask[:,int(w*.8):]=0
         contours,_=cv2.findContours(mask,cv2.RETR_LIST,cv2.CHAIN_APPROX_SIMPLE)
         for contour in contours:
             x,y,bw,bh=cv2.boundingRect(contour)
@@ -801,8 +838,10 @@ def hardware(image,side):
 
 def capsule_mask(image,box,side=None):
     """Use the actual closed source outline, never the detection box as paint."""
-    a=np.asarray(image.convert('RGBA'));gray=cv2.cvtColor(a[...,:3],cv2.COLOR_RGB2GRAY)
-    h,w=gray.shape;x0,y0,x1,y1=box
+    a=np.asarray(image.convert('RGBA'))
+    gray=cv2.cvtColor(a[...,:3],cv2.COLOR_RGB2GRAY)
+    h,w=gray.shape
+    x0,y0,x1,y1=box
     roi=np.zeros((h,w),np.uint8)
     left,top,right,bottom=max(0,x0-2),max(0,y0-2),min(w,x1+2),min(h,y1+2)
     roi[top:bottom,left:right]=(gray[top:bottom,left:right]<160).astype('uint8')
@@ -822,28 +861,33 @@ def capsule_mask(image,box,side=None):
             if len(matches)==1:
                 return matches[0]
         raise ValueError('Detected capsule lacks a complete source contour')
-    contour=max(candidates,key=cv2.contourArea);mask=np.zeros((h,w),np.uint8)
+    contour=max(candidates,key=cv2.contourArea)
+    mask=np.zeros((h,w),np.uint8)
     cv2.drawContours(mask,[contour],-1,1,cv2.FILLED)
     return mask>0
 
 
 def propose(files, *, refine_bands=('upper','lower'), sides=('left','right')):
-    back=Image.open(files['back']);result={}
+    back=Image.open(files['back'])
+    result={}
     rear=rear_antennas(back,refine_bands=refine_bands, sides=sides)
     for side in sides:
-        image=Image.open(files[side]).convert('RGBA');h,w=image.height,image.width
+        image=Image.open(files[side]).convert('RGBA')
+        h,w=image.height,image.width
         rows,signs,proof=antenna_rows(image,[int(w*.4),int(w*.6)])
         lines=per_column_boundaries(image,rows)
         boxes=hardware(image,side)
         back_rows=np.asarray(rear[side]['rows'],dtype=float)
         target=(back_rows+.5)/back.height*h-.5
-        cap=max(8,int(w*.75));middle=[max(0,min(b[1] for b in boxes)-8),min(h,max(b[3] for b in boxes)+8)]
+        cap=max(8,int(w*.75))
+        middle=[max(0,min(b[1] for b in boxes)-8),min(h,max(b[3] for b in boxes)+8)]
         if not cap+4<min(lines[0].min(),target[0]) or not max(lines[-1].max(),target[-1])<h-cap-4:
             raise ValueError('Standard antenna would intersect a rounded end')
         if middle[0]<=max(lines[1].max(),target[1])+4 or middle[1]>=min(lines[2].min(),target[2])-4:
             raise ValueError('Standard hardware intersects antenna remap')
         source=np.vstack([np.full(w,cap),lines[:2],np.full(w,middle[0]),np.full(w,middle[1]),lines[2:],np.full(w,h-1-cap)])
-        dest=source.copy();dest[[1,2,5,6]]=target[:,None]
+        dest=source.copy()
+        dest[[1,2,5,6]]=target[:,None]
         result[side]=dict(source_sha256=digest(files[side]),back_sha256=digest(files['back']),
             basis='same_sku_back_rim_measured_pixel_center_ratio',back_antenna_present=True,
             rear_detection=rear[side],back_size=list(back.size),
@@ -861,7 +905,10 @@ def propose(files, *, refine_bands=('upper','lower'), sides=('left','right')):
 
 
 def measure_side(image,target,signs):
-    b=np.asarray(image.convert('RGBA'));h,w=b.shape[:2];gray=b[...,:3].mean(2);checks={}
+    b=np.asarray(image.convert('RGBA'))
+    h,w=b.shape[:2]
+    gray=b[...,:3].mean(2)
+    checks={}
     for name,lo,hi in [('left',.08,.23),('center',.4,.6),('right',.77,.92)]:
         sig=np.median(gray[:,int(w*lo):int(w*hi)],axis=1)
         g=np.gradient(ndimage.gaussian_filter1d(sig,1.))
@@ -946,14 +993,17 @@ def _profile_edges(image, rows, baseline):
         ref=ref-ref.mean()
         if np.linalg.norm(ref)<5:
             raise ValueError('Source profile has insufficient optical contrast')
-        scores=[];shifts=np.arange(-max(4,width//2),max(4,width//2)+1)
+        scores=[]
+        shifts=np.arange(-max(4,width//2),max(4,width//2)+1)
         for shift in shifts:
             patch=gray[ys+shift]
             observed=patch-patch.mean(axis=0)
             corr=(observed.T@ref)/np.maximum(.001,np.linalg.norm(observed,axis=0)*np.linalg.norm(ref))
             corr[np.min(rgba[ys+shift,:,3],axis=0)<128]=-1
             scores.append(corr)
-        scores=np.array(scores);peak=scores.argmax(axis=0);best=scores[peak,x]
+        scores=np.array(scores)
+        peak=scores.argmax(axis=0)
+        best=scores[peak,x]
         ok=(best>=.88)&(peak>0)&(peak<len(shifts)-1)
         for j in np.flatnonzero(ok):
             if np.max(scores[abs(shifts-shifts[peak[j]])>=3,j],initial=-1)>best[j]-.025:
@@ -1059,7 +1109,8 @@ def apply(image,cfg, *, refine_indices=(0,1,2,3)):
 def _apply(image,cfg, *, refine_indices, native_span=False):
     if tuple(refine_indices) not in ((0,1),(2,3),(0,1,2,3)):
         raise ValueError('Refine both boundaries of each selected antenna together')
-    a=np.asarray(image.convert('RGBA'));h,w=a.shape[:2]
+    a=np.asarray(image.convert('RGBA'))
+    h,w=a.shape[:2]
     if cfg.get('basis')!='same_sku_back_rim_measured_pixel_center_ratio' or cfg.get('back_antenna_present') is not True:
         raise ValueError('Measured rear rim antenna reference is required; native-side projection is invalid')
     edge={'left':'right','right':'left'}.get(cfg.get('side'))
@@ -1069,10 +1120,13 @@ def _apply(image,cfg, *, refine_indices, native_span=False):
     expected=(rear+.5)/cfg['back_size'][1]*h-.5
     if not np.allclose(expected,cfg['target_rows'],atol=1e-6):
         raise ValueError('Side targets differ from measured rear pixel-centre proportions')
-    source=np.array(cfg['source'],copy=True);original_source=source.copy();dest=np.asarray(cfg['target'])
+    source=np.array(cfg['source'],copy=True)
+    original_source=source.copy()
+    dest=np.asarray(cfg['target'])
     # Re-render from the unchanged lighting baseline each iteration. Small
     # interpolation-phase corrections do not redefine the frozen rear target.
-    anchors=[1,2,5,6];positions=np.array([.155,.5,.845])*w
+    anchors=[1,2,5,6]
+    positions=np.array([.155,.5,.845])*w
     factor=cfg['back_size'][1]/h
     follow_rail = False
     interpolate_profile = False
@@ -1135,9 +1189,11 @@ def refine_lower(files,lighting_path,previous_path,side):
     """Recompute only the lower mapping from the original lighting baseline."""
     cfg=propose(files,refine_bands=('lower',))[side]
     out,check=apply(Image.open(lighting_path),cfg,refine_indices=(2,3))
-    previous=np.asarray(Image.open(previous_path).convert('RGBA'));actual=np.asarray(out)
+    previous=np.asarray(Image.open(previous_path).convert('RGBA'))
+    actual=np.asarray(out)
     if previous.shape!=actual.shape:raise ValueError('Local correction changed the canvas')
-    lo=cfg['locked_middle'][1];hi=cfg['endcap_ranges'][1][0]
+    lo=cfg['locked_middle'][1]
+    hi=cfg['endcap_ranges'][1][0]
     if not np.array_equal(previous[:lo+1],actual[:lo+1]) or not np.array_equal(previous[hi:],actual[hi:]):
         raise ValueError('Lower correction changed an accepted upper antenna, button, or endcap')
     validate_render_checks(check)

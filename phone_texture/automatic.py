@@ -98,8 +98,10 @@ def peak_process_memory():
 
 
 def write(path,value):
-    path=Path(path);temporary=path.with_suffix(path.suffix+'.tmp')
-    w.save(temporary,value);temporary.replace(path)
+    path=Path(path)
+    temporary=path.with_suffix(path.suffix+'.tmp')
+    w.save(temporary,value)
+    temporary.replace(path)
 
 
 def implementation_manifest(repo):
@@ -108,7 +110,8 @@ def implementation_manifest(repo):
     Installed packages need no Git checkout. Newly added Python modules and
     frozen recognition/seam resources cannot silently fall outside provenance.
     """
-    repo=Path(repo);paths=set()
+    repo=Path(repo)
+    paths=set()
     for package in ('phone_texture','phone_normalizer','texture_alignment'):
         paths.update(p for p in (repo/package).rglob('*') if p.is_file() and p.suffix in ('.py','.json','.npz'))
     paths.update((repo/'scripts').glob('*.py'))
@@ -118,7 +121,8 @@ def implementation_manifest(repo):
 
 
 def measure_masks(source,output,allowed,paper):
-    a=np.array(Image.open(source).convert('RGBA'));b=np.array(Image.open(output).convert('RGBA'))
+    a=np.array(Image.open(source).convert('RGBA'))
+    b=np.array(Image.open(output).convert('RGBA'))
     if a.shape!=b.shape or not np.array_equal(a[...,3],b[...,3]):raise ValueError('Automatic lighting changed geometry')
     changed=np.any(a!=b,axis=2)
     if np.any(changed&paper) or np.any(changed&~allowed):raise ValueError('Automatic lighting crossed its source material/paper boundary')
@@ -128,27 +132,35 @@ def measure_masks(source,output,allowed,paper):
 
 def no_zone_effects(source,output,analysis):
     """Report actual deterministic changes; protection removal is not identity."""
-    a=np.array(Image.open(source).convert('RGBA'));b=np.array(Image.open(output).convert('RGBA'))
+    a=np.array(Image.open(source).convert('RGBA'))
+    b=np.array(Image.open(output).convert('RGBA'))
     label_info=analysis.get('source_label_fit_exclusion',{})
     mask=(np.array(Image.open(label_info['path']).convert('L'))>0) if label_info.get('path') else np.zeros(a.shape[:2],bool)
-    delta=abs(a[...,:3].astype(int)-b[...,:3].astype(int));changed=np.any(delta>0,axis=2)
+    delta=abs(a[...,:3].astype(int)-b[...,:3].astype(int))
+    changed=np.any(delta>0,axis=2)
     report=dict(protection_policy='none',protected_zone_pixels=0,source_label_fit_pixels=int(mask.sum()),
         label_pixels_changed=int((changed&mask).sum()),label_maximum_RGB_change=int(delta[mask].max()) if mask.any() else 0,
         total_RGB_pixels_changed=int(changed.sum()),alpha_pixels_changed=int(np.sum(a[...,3]!=b[...,3])))
     if mask.any():
         import cv2,hashlib
-        y,x=np.nonzero(mask);box=[max(0,x.min()-5),max(0,y.min()-5),min(a.shape[1],x.max()+6),min(a.shape[0],y.max()+6)];x0,y0,x1,y1=box
+        y,x=np.nonzero(mask)
+        box=[max(0,x.min()-5),max(0,y.min()-5),min(a.shape[1],x.max()+6),min(a.shape[0],y.max()+6)]
+        x0,y0,x1,y1=box
         def payloads(image):
-            found=set();observations=[]
+            found=set()
+            observations=[]
             for pad in [4,5,6,8]:
                 x0,y0,x1,y1=max(0,int(x.min())-pad),max(0,int(y.min())-pad),min(a.shape[1],int(x.max())+pad+1),min(a.shape[0],int(y.max())+pad+1)
-                rgb=image[y0:y1,x0:x1,:3];gray=cv2.cvtColor(rgb,cv2.COLOR_RGB2GRAY)
+                rgb=image[y0:y1,x0:x1,:3]
+                gray=cv2.cvtColor(rgb,cv2.COLOR_RGB2GRAY)
                 for name,value in [('RGB',rgb),('gray',gray),('CLAHE',cv2.createCLAHE(2.,(8,8)).apply(gray)),('Otsu',cv2.threshold(gray,0,255,cv2.THRESH_BINARY+cv2.THRESH_OTSU)[1])]:
                     text,_,_=cv2.QRCodeDetector().detectAndDecode(value)
                     if text:found.add(text)
                     observations.append(dict(padding=pad,contrast=name,decoded=bool(text)))
             return found,observations
-        before,before_obs=payloads(a);after,after_obs=payloads(b);same=bool(before&after) if before else None
+        before,before_obs=payloads(a)
+        after,after_obs=payloads(b)
+        same=bool(before&after) if before else None
         report.update(source_QR_decoded=bool(before),output_QR_decoded=bool(after),QR_payload_unchanged=same,
             source_QR_payload_sha256=sorted(hashlib.sha256(value.encode()).hexdigest() for value in before),
             QR_decode_observations=dict(source=before_obs,output=after_obs),review_warnings=[])
@@ -248,7 +260,9 @@ def _run_geometry_phase(task):
     protection_policy,review_fallback,lighting_profile=cfg['protection_policy'],cfg['review_fallback'],cfg['lighting_profile']
     resume_case,source_body_reference_review=cfg['resume_case'],cfg['source_body_reference_review']
     require_geometry_resume,side_candidate_review,debug_evidence=cfg['require_geometry_resume'],cfg['side_candidate_review'],cfg['debug_evidence']
-    case.mkdir(parents=True,exist_ok=False);started=time.perf_counter();events=[]
+    case.mkdir(parents=True,exist_ok=False)
+    started=time.perf_counter()
+    events=[]
     result=dict(sku=sku,status='running',profile=PROFILE,source=str(source),process=str(case),
         historical_annotations_reused=False,runtime_agent_required=False,manual_annotations_required=False,visual_review_passed=False,model_uv_verified=False,protection_policy=protection_policy,lighting_profile=lighting_profile,source_body_reference_review_enabled=source_body_reference_review,
         worker_pid=os.getpid(),worker_parent_pid=os.getppid(),worker_process_group=os.getpgrp(),
@@ -261,7 +275,8 @@ def _run_geometry_phase(task):
             total_units=15,updated_at=time.time(),seconds=time.perf_counter()-started))
     progress('loading')
     def stage(name,begin):events.append(dict(stage=name,seconds=time.perf_counter()-begin))
-    geometry=None;geometry_files=None
+    geometry=None
+    geometry_files=None
     try:
         import cv2
         # GCD (the installed Mac backend) ignores positive thread counts.
@@ -283,11 +298,15 @@ def _run_geometry_phase(task):
         else:
             import torch
             torch.set_num_threads(cpu_threads)
-            records=case/'work/geometry-records';records.mkdir()
-            folder=records/'staged'/sku;folder.mkdir(parents=True)
+            records=case/'work/geometry-records'
+            records.mkdir()
+            folder=records/'staged'/sku
+            folder.mkdir(parents=True)
             geometry=dict(mode='original_only_automatic',success=False,geometry_status='needs_review',
                 candidates_complete=False,images=[],automatic_profile=PROFILE)
-            device_observations=[];forward_observations=[];begin=time.perf_counter()
+            device_observations=[]
+            forward_observations=[]
+            begin=time.perf_counter()
             geometry['contact_fallbacks'] = {}
             geometry_failures = []
             with _acquire_normalizer(device) as norm:
@@ -307,7 +326,8 @@ def _run_geometry_phase(task):
                     for face in pipeline.FACES:
                         current_face[0]=face
                         progress('geometry',face,len(geometry['images']))
-                        item=inputs[face];raw=ImageOps.exif_transpose(Image.open(item['snapshot'])).convert('RGB')
+                        item=inputs[face]
+                        raw=ImageOps.exif_transpose(Image.open(item['snapshot'])).convert('RGB')
                         # Narrow front rims need more model pixels than the ordinary
                         # 1024 cap. Both limits are configurable via runtime_config.geometry.
                         from .runtime_config import get_active_config
@@ -323,7 +343,8 @@ def _run_geometry_phase(task):
                             def capture(name,image):stages[name]=image.copy()
                         else:
                             def capture(name,image):pass
-                        pre_trim_image=None;analysis_stage='geometry'
+                        pre_trim_image=None
+                        analysis_stage='geometry'
                         try:
                             if face in pipeline.FRAMES:
                                 image,evidence=frame_geometry(
@@ -363,7 +384,8 @@ def _run_geometry_phase(task):
                                     tight_proof = evidence['visible_canvas_trim']
                                     fallback_valid = True
                             if not fallback_valid:
-                                failed=records/'failed-source-analysis';failed.mkdir(exist_ok=True)
+                                failed=records/'failed-source-analysis'
+                                failed.mkdir(exist_ok=True)
                                 matte.save(failed/(face+'-matte.png'))
                                 failure=dict(source=item['source'],source_sha256=item['sha256'],analysis_stage=analysis_stage)
                                 if pre_trim_image is not None:
@@ -381,7 +403,8 @@ def _run_geometry_phase(task):
                                 raise
                         evidence['visible_canvas_trim']=tight_proof
                         evidence['output_size']=list(image.size)
-                        p=folder/(face+'.png');image.save(p)
+                        p=folder/(face+'.png')
+                        image.save(p)
                         artifacts=gr.make_evidence(item['snapshot'],image,stages,records/'geometry-review'/sku/face) if debug_evidence else []
                         geometry['images'].append(dict(sku=sku,face=face,source=item['snapshot'],
                             source_sha256=item['sha256'],output_sha256=w.sha(p),geometry=evidence,
@@ -636,10 +659,13 @@ def export_complete_candidates(attempts,work,output):
     """Export only complete six-face candidates, never an incomplete SKU."""
     selected=[row for row in attempts if row.get('six_faces_generated',row.get('six_faces_processed')) and row.get('status')!='failed']
     if not selected:return []
-    staged=Path(work)/'complete-candidates';pipeline.fresh(staged);staged.mkdir()
+    staged=Path(work)/'complete-candidates'
+    pipeline.fresh(staged)
+    staged.mkdir()
     for row in selected:
         source=Path(row['candidate'])/row['sku']
-        dest=staged/row['sku'];dest.mkdir()
+        dest=staged/row['sku']
+        dest.mkdir()
         for face in pipeline.FACES:
             path=source/(face+'.png')
             if w.sha(path)!=row['final_sha256'][face]:raise ValueError('Complete candidate changed before export: '+row['sku']+'/'+face)
@@ -690,7 +716,8 @@ def run(source,work=None,output=None,*,jobs=1,device='auto',skus=None,single_nam
         work=Path(work) if work is not None else root/'process'
         output=Path(output) if output is not None else root/'six-face-candidates'
     source,work,output=pipeline.separate_paths(source,work,output)
-    pipeline.fresh(work);pipeline.fresh(output)
+    pipeline.fresh(work)
+    pipeline.fresh(output)
     slots=concurrency_limits(jobs,inference_slots,experimental_concurrency)
     if not isinstance(cpu_threads,int) or not 1<=cpu_threads<=8:raise ValueError('cpu_threads must be 1..8')
     is_single=any(p.is_file() and p.stem.lower() in pipeline.FACES for p in source.iterdir())
@@ -745,7 +772,8 @@ def run(source,work=None,output=None,*,jobs=1,device='auto',skus=None,single_nam
         raise ValueError('Required geometry resume needs an explicit checkpoint for ordinary processing')
     if resume_root is not None and not (resume_root/'cases').is_dir():raise ValueError('Geometry resume requires an existing batch work directory')
     if resume_root is not None:pipeline.separate_paths(resume_root,work,output)
-    work.mkdir(parents=True);begin=time.perf_counter()
+    work.mkdir(parents=True)
+    begin=time.perf_counter()
     protocol=dict(profile=PROFILE,protection_policy=protection_policy,hard_pixel_protection_zones=protection_policy!='none',started_at=datetime.datetime.now(datetime.timezone.utc).isoformat(),
         input=str(source),output=str(output),jobs=jobs,cpu_threads_per_worker=cpu_threads,
         skus=names,slot_blocked_skus=[r['sku'] for r in slot_blocked_rows],historical_masks_guides_landmarks_or_reviews_reused=bool(saved_review_descriptors),runtime_agent_required=False,manual_annotations_required=False,
@@ -864,7 +892,8 @@ def run(source,work=None,output=None,*,jobs=1,device='auto',skus=None,single_nam
                     try:row=future.result()
                     except Exception as exc:row=dict(sku=futures[future],status='failed',six_faces_processed=False,error=str(exc))
                     record_done(row)
-    result.sort(key=lambda r:r['sku']);completed=sum(r.get('six_faces_processed',False) for r in result)
+    result.sort(key=lambda r:r['sku'])
+    completed=sum(r.get('six_faces_processed',False) for r in result)
     generated=sum(r.get('six_faces_generated',r.get('six_faces_processed',False)) for r in result)
     report=dict(protocol=protocol,attempts=result,processed=completed,generated=generated,source_preserved_candidates=sum(r.get('status')=='source_preserved_needs_review' for r in result),effect_warning_candidates=sum(r.get('status')=='full_stages_effect_warning_needs_review' for r in result),slot_blocked_skus=[r['sku'] for r in slot_blocked_rows],total=total_skus,
         visual_approved=0,seconds=time.perf_counter()-begin,status='failed' if completed!=total_skus else 'processed_needs_visual_review')

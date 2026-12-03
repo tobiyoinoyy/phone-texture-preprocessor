@@ -140,7 +140,9 @@ def reference(files, ref, side_height, body, coordinate_mode='body_endpoints'):
 
 
 def mapping(files, side, cfg):
-    src = files[side]; a = pixels(src); h, w = a.shape[:2]
+    src = files[side]
+    a = pixels(src)
+    h, w = a.shape[:2]
     if digest(src) != cfg['source_sha256']:
         raise ValueError('Side landmarks belong to another source')
     measurement_path(src,cfg.get('measurement_source'))
@@ -171,7 +173,8 @@ def mapping(files, side, cfg):
         target_rows = f[:, None]*(1-t)+rows[:, None]*t
     elif basis != 'back_image':
         raise ValueError('This gate verifies image space; model UV needs separate scene validation')
-    target = source.copy(); target[indices] = target_rows
+    target = source.copy()
+    target[indices] = target_rows
     mid_shift = int(cfg.get('middle_shift_px', 0))
     if mid_shift != 0:
         mid_indices = cfg.get('middle_indices')
@@ -204,8 +207,10 @@ def verify(before, after, spec):
             if digest(files[face]) != digest(after[sku][face]):
                 raise ValueError('Structure remapping changed companion face: '+face)
         for side in ('left', 'right'):
-            cfg = spec[sku][side]; source, target, targets, buttons = mapping(files, side, cfg)
-            a, b = pixels(files[side]), pixels(after[sku][side]); h, w = a.shape[:2]
+            cfg = spec[sku][side]
+            source, target, targets, buttons = mapping(files, side, cfg)
+            a, b = pixels(files[side]), pixels(after[sku][side])
+            h, w = a.shape[:2]
             if a.shape != b.shape:
                 raise ValueError('Structure changed canvas dimensions')
             expected = np.asarray(warp_rows(Image.fromarray(a), source, target))
@@ -268,11 +273,14 @@ def evidence(before, after, spec, process):
                         lo=int(min(rows.min(),src_lines[idx].min()))-24
                         hi=int(max(rows.max(),src_lines[idx].max()))+25
                         crop=im.crop((0,max(0,lo),im.width,min(im.height,hi)))
-                        tile=Image.new('RGB',crop.size,bg);tile.paste(crop,mask=crop.getchannel('A'));crops.append(tile)
+                        tile=Image.new('RGB',crop.size,bg)
+                        tile.paste(crop,mask=crop.getchannel('A'))
+                        crops.append(tile)
                     for scale in (1,4):
                         sheet=Image.new('RGB',((crops[0].width+crops[1].width)*scale+12,crops[0].height*scale),bg)
                         for i,c in enumerate(crops):sheet.paste(c.resize((c.width*scale,c.height*scale),Image.Resampling.NEAREST),(i*(c.width*scale+12),0))
-                        dest=process/f'{sku}-{side}-{band}-{bg[1:]}-{scale}x.png';sheet.save(dest)
+                        dest=process/f'{sku}-{side}-{band}-{bg[1:]}-{scale}x.png'
+                        sheet.save(dest)
                         artifacts.append(dict(path=str(dest),sha256=digest(dest)))
     overview(before, after, process/'overview.png', faces=('left','right'))
     artifacts.append(dict(path=str(process/'overview.png'),sha256=digest(process/'overview.png')))
@@ -280,22 +288,27 @@ def evidence(before, after, spec, process):
 
 
 def prepare(input_dir, spec_path, process):
-    input_dir, process = separate_paths(input_dir, process);fresh(process)
-    before = batch_files(input_dir);spec=read(spec_path)
+    input_dir, process = separate_paths(input_dir, process)
+    fresh(process)
+    before = batch_files(input_dir)
+    spec=read(spec_path)
     # Validate all sources before creating candidates.
     if set(spec)!=set(before):raise ValueError('Structure SKU set differs')
     for sku,files in before.items():
         if set(spec[sku])!={'left','right'}:raise ValueError('Both sides required')
         for side in ('left','right'):mapping(files,side,spec[sku][side])
-    process.mkdir(parents=True);write(process/'spec.json',spec)
+    process.mkdir(parents=True)
+    write(process/'spec.json',spec)
     for sku, files in before.items():
-        folder=process/'candidate'/sku;folder.mkdir(parents=True)
+        folder=process/'candidate'/sku
+        folder.mkdir(parents=True)
         for face,src in files.items():
             if face in ('left','right'):
                 source,target,_,_=mapping(files,face,spec[sku][face])
                 warp_rows(Image.open(src),source,target).save(folder/(face+'.png'))
             else:shutil.copy2(src,folder/(face+'.png'))
-    after=batch_files(process/'candidate');checks=verify(before,after,spec)
+    after=batch_files(process/'candidate')
+    checks=verify(before,after,spec)
     artifacts=evidence(before,after,spec,process)
     report=dict(status='needs_visual_review',spec_sha256=digest(process/'spec.json'),
         inputs={s:{f:dict(path=str(p),sha256=digest(p)) for f,p in fs.items()} for s,fs in before.items()},
@@ -307,7 +320,10 @@ def prepare(input_dir, spec_path, process):
 
 
 def verify_delivery(before, process, review_path):
-    process=Path(process).resolve();report=read(process/'report.json');spec=read(process/'spec.json');review=read(review_path)
+    process=Path(process).resolve()
+    report=read(process/'report.json')
+    spec=read(process/'spec.json')
+    review=read(review_path)
     if digest(process/'spec.json')!=report['spec_sha256'] or review['report_sha256']!=digest(process/'report.json') or not review.get('reviewer'):
         raise ValueError('Structure review is missing or stale')
     if set(report['inputs'])!=set(before) or set(review['items'])!=set(before):raise ValueError('Structure review SKU set differs')

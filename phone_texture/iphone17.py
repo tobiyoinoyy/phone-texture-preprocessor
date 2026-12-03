@@ -116,7 +116,9 @@ def light_face(source, face, work, light, structure):
     if records.exists():
         records.rename(records.with_name(face+'-previous-'+str(time.time_ns())))
     spec.update(output_dir=str(light.resolve()),records_dir=str(records.resolve()))
-    jp=assets/'job.json';w.save(jp,spec);w.save(assets/'analysis.json',proof)
+    jp=assets/'job.json'
+    w.save(jp,spec)
+    w.save(assets/'analysis.json',proof)
     with (assets/'engine.log').open('w') as log,contextlib.redirect_stdout(log):
         lighting_report = lighting.run('aluminum',jp)
     dest=light/(face+'.png')
@@ -125,7 +127,8 @@ def light_face(source, face, work, light, structure):
         check['rail_spot_review'] = lighting_report['views'][face]['rail_spot_review']
     if face=='back' and lighting_report:
         check['camera_metal'] = lighting_report['views'][face].get('camera_metal')
-    before=np.asarray(Image.open(source).convert('RGBA'));after=np.asarray(Image.open(dest).convert('RGBA'))
+    before=np.asarray(Image.open(source).convert('RGBA'))
+    after=np.asarray(Image.open(dest).convert('RGBA'))
     delta=lightness(after[...,:3])-lightness(before[...,:3])
     if abs(delta[allowed]).max()>35.5:raise ValueError('Standard illumination exceeded the frozen source correction limit')
     check.update(visual_approved=False,max_lightness_shift=float(abs(delta[allowed]).max()),
@@ -176,7 +179,8 @@ def run(source, work=None, output=None, *, single_name='SKU_01', device='auto', 
         port_map,port_proof=port_mapping(Image.open(files['bottom']))
         w.save(work/'port-registration.json',port_proof)
         np.save(work/'bottom-source-x.npy',port_map)
-        light=work/('lighting-'+str(time.time_ns()));light.mkdir()
+        light=work/('lighting-'+str(time.time_ns()))
+        light.mkdir()
         lighting_checks={}
         for face in pipeline.FACES:
             print('lighting: '+face,flush=True)
@@ -185,7 +189,8 @@ def run(source, work=None, output=None, *, single_name='SKU_01', device='auto', 
                 warnings.append(dict(code='native_feature_lighting',face=face,message=message))
             lighting_checks[face]=check
             w.save(work/'lighting-checks.json',lighting_checks)
-        staged=work/'final-candidates'/single_name;staged.mkdir(parents=True,exist_ok=True)
+        staged=work/'final-candidates'/single_name
+        staged.mkdir(parents=True,exist_ok=True)
         structural={}
         frame_alignment={'bottom':port_map}
         face_stages={face:'lighting' for face in pipeline.FACES}
@@ -203,8 +208,10 @@ def run(source, work=None, output=None, *, single_name='SKU_01', device='auto', 
                         frame_alignment[face]=(structure[face],structural[face])
                         face_stages[face]='antenna'
                 from .iphone17_buttons import SourceEvidenceError,propose as button_propose,apply as button_apply
-                button_dir=work/'button-inputs';button_dir.mkdir(exist_ok=True)
-                button_input=button_dir/(face+'.png');im.save(button_input)
+                button_dir=work/'button-inputs'
+                button_dir.mkdir(exist_ok=True)
+                button_input=button_dir/(face+'.png')
+                im.save(button_input)
                 try:
                     button_spec=button_propose(files['back'],button_input,face,work/'work/geometry-records/report.json')
                     w.save(work/(face+'-button-proposal.json'),button_spec)
@@ -221,7 +228,8 @@ def run(source, work=None, output=None, *, single_name='SKU_01', device='auto', 
                 face_stages[face]='bottom_registration'
                 structural[face]=port_proof
             else:
-                shutil.copy2(light/(face+'.png'),staged/(face+'.png'));continue
+                shutil.copy2(light/(face+'.png'),staged/(face+'.png'))
+                continue
             im.save(staged/(face+'.png'))
         w.save(work/'structure-checks.json',structural)
         from .iphone17_model_finish import finish_frames
@@ -242,7 +250,8 @@ def run(source, work=None, output=None, *, single_name='SKU_01', device='auto', 
         final={face:staged/(face+'.png') for face in pipeline.FACES}
         report.update(model_frame_finish=frame_finish,model_camera_registration=camera_finish)
         pipeline.overview({single_name:files},{single_name:final},work/'overview.png',faces=pipeline.FACES)
-        manifest=w.read(work/'work/intake.json');w.check_sources(manifest)
+        manifest=w.read(work/'work/intake.json')
+        w.check_sources(manifest)
         report.update(status='processed_needs_visual_review',processed=1,six_faces_processed=True,
             face_processing=face_stages,item_effect_warnings=warnings,lighting_checks=lighting_checks,structure_checks=structural,source_hashes_unchanged=True,
             candidate=str(staged),final_sha256={f:w.sha(p) for f,p in final.items()})
@@ -264,7 +273,8 @@ def publish(work,review,output):
     separate development acceptance is intentionally not an auto dependency.
     """
     work,output=Path(work).resolve(),Path(output).resolve()
-    report=w.read(work/'report.json');record=w.read(review)
+    report=w.read(work/'report.json')
+    record=w.read(review)
     if report['status']!='processed_needs_visual_review' or report.get('processed')!=1:
         raise ValueError('Complete standard-model processing required before image delivery')
     for side in ('left','right'):
@@ -275,14 +285,17 @@ def publish(work,review,output):
             raise ValueError('Measured rear rim alignment required; native-side-only results cannot be published')
     if record.get('report_sha256')!=w.sha(work/'report.json') or not record.get('reviewer'):
         raise ValueError('Review is missing or belongs to a stale standard-model result')
-    folder=Path(report['candidate']);files={f:folder/(f+'.png') for f in pipeline.FACES}
+    folder=Path(report['candidate'])
+    files={f:folder/(f+'.png') for f in pipeline.FACES}
     from .iphone17_structure import validate_render_checks
     revision=report.get('partial_revision')
     if revision:
         prior_path=Path(revision['prior_report_path'])
         if w.sha(prior_path)!=revision['prior_report_sha256']:
             raise ValueError('Partial correction has a stale baseline report')
-        prior=w.read(prior_path);prior_folder=Path(prior['candidate']);side=revision['side']
+        prior=w.read(prior_path)
+        prior_folder=Path(prior['candidate'])
+        side=revision['side']
         if side not in ('left','right'):raise ValueError('Only a declared side can receive a lower correction')
         check=report['structure_checks'][side]
         validate_render_checks(check)
@@ -323,7 +336,8 @@ def publish(work,review,output):
                 raise ValueError('Standard review evidence changed')
         if not item.get('evidence'):raise ValueError('Native/4x review evidence is missing')
     w.check_sources(w.read(work/'work/intake.json'))
-    pipeline.fresh(output);output.mkdir(parents=True)
+    pipeline.fresh(output)
+    output.mkdir(parents=True)
     for path in files.values():shutil.copy2(path,output/path.name)
     w.save(work/'delivery.json',dict(status='reviewed_image_delivery',output=str(output),
         final_sha256=report['final_sha256'],review_sha256=w.sha(Path(review)),model_uv_verified=False))

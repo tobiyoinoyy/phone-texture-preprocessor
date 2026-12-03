@@ -400,12 +400,15 @@ def r9_worker_members(proc):
     """Track live ancestry; retained identities remain owned after reparenting."""
     import psutil
     ledger = proc._r9_owned
-    pending = list(ledger); visited = set(); alive = []
+    pending = list(ledger)
+    visited = set()
+    alive = []
     while pending:
         pid = pending.pop(0)
         if pid in visited:
             continue
-        visited.add(pid); created, process = ledger[pid]
+        visited.add(pid)
+        created, process = ledger[pid]
         try:
             if process.create_time() != created or not process.is_running() or process.status() == psutil.STATUS_ZOMBIE:
                 continue
@@ -420,7 +423,8 @@ def r9_worker_members(proc):
                     raise ValueError('Invalid worker descendant creation time')
                 if child.pid in ledger and ledger[child.pid][0] != child_created:
                     raise ValueError('Worker descendant PID was reused')
-                ledger[child.pid] = (child_created, child); pending.append(child.pid)
+                ledger[child.pid] = (child_created, child)
+                pending.append(child.pid)
         except (psutil.NoSuchProcess, psutil.ZombieProcess):
             continue
     return alive
@@ -524,7 +528,8 @@ def scan_folder(value, model=None, sheet_face_hashes=None):
         raise ValueError('单批最多扫描 500 个子文件夹，请分批选择。')
     rows = []
     for folder in folders:
-        files = {}; errors = []
+        files = {}
+        errors = []
         paths = sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in EXTENSIONS and not p.name.startswith('.'))
         for p in paths:
             if p.stem.lower() in FACES:
@@ -624,7 +629,8 @@ def list_folders(value=None):
 
 def create_overview(output, names, dest):
     # Group the same face together, as required by the project's review rules.
-    cols = min(5, len(names)); cell_w, cell_h = 260, 240
+    cols = min(5, len(names))
+    cell_w, cell_h = 260, 240
     rows_per_face = (len(names) + cols - 1) // cols
     canvas = Image.new('RGB', (cols*cell_w+40, 6*(rows_per_face*cell_h+50)+30), '#f3f4f2')
     draw = ImageDraw.Draw(canvas)
@@ -632,12 +638,14 @@ def create_overview(output, names, dest):
     font = ImageFont.truetype(font_path, 18) if Path(font_path).exists() else ImageFont.load_default()
     y = 15
     for face in FACES:
-        draw.text((20, y), LABELS[face]+' / '+face, font=font, fill='#172a2a'); y += 40
+        draw.text((20, y), LABELS[face]+' / '+face, font=font, fill='#172a2a')
+        y += 40
         for i, sku in enumerate(names):
             x, yy = 20+(i % cols)*cell_w, y+(i // cols)*cell_h
             draw.rounded_rectangle((x, yy, x+cell_w-12, yy+cell_h-12), radius=10, fill='#e0e5e3')
             with Image.open(output/sku/(face+'.png')) as original:
-                im = original.convert('RGBA'); im.thumbnail((cell_w-32, cell_h-55))
+                im = original.convert('RGBA')
+                im.thumbnail((cell_w-32, cell_h-55))
                 canvas.paste(im, (x+(cell_w-12-im.width)//2, yy+10+(cell_h-55-im.height)//2), im)
             label = sku
             max_label_w = cell_w - 24
@@ -700,12 +708,18 @@ class App:
             saved_review_manifest, saved_review_manifest_sha256)
         self.home = Path(home).expanduser().resolve()
         self.home.mkdir(parents=True, exist_ok=True)
-        self.registry = self.home/'任务记录'; self.registry.mkdir(exist_ok=True)
-        self.default_output = self.home/'处理结果'; self.default_output.mkdir(exist_ok=True)
-        self.runs = self.home/'运行记录'; self.runs.mkdir(exist_ok=True)
+        self.registry = self.home/'任务记录'
+        self.registry.mkdir(exist_ok=True)
+        self.default_output = self.home/'处理结果'
+        self.default_output.mkdir(exist_ok=True)
+        self.runs = self.home/'运行记录'
+        self.runs.mkdir(exist_ok=True)
         self.token = secrets.token_urlsafe(32)
         self.lock = threading.RLock()
-        self.scans = {}; self.jobs = {}; self.cancel_events = {}; self.threads = {}
+        self.scans = {}
+        self.jobs = {}
+        self.cancel_events = {}
+        self.threads = {}
         for p in sorted(self.registry.glob('*.json')):
             job = read(p)
             if not job.get('id'):
@@ -718,7 +732,8 @@ class App:
 
     def update(self, job, **values):
         with self.lock:
-            job.update(values); save(self.registry/(job['id']+'.json'), job)
+            job.update(values)
+            save(self.registry/(job['id']+'.json'), job)
 
     def scan(self, value, model=None, sheet_face_hashes=None):
         if sheet_face_hashes is not None and not isinstance(sheet_face_hashes, dict):
@@ -758,15 +773,18 @@ class App:
                 raise ValueError('原图目录包含工具目录，请选择具体的原图文件夹。')
             base.mkdir(exist_ok=True)
             stamp = dt.datetime.now().strftime('%Y%m%d-%H%M%S')+'-'+secrets.token_hex(3)
-            pending = base/('.'+stamp); pending.mkdir()
+            pending = base/('.'+stamp)
+            pending.mkdir()
             final = base/stamp
             manifest = dict(source=scan['source'], profile='iphone17-studio-views-v1', original_files_renamed=False,
                             rows=[], skipped=[r['name'] for r in scan['rows'] if r not in eligible])
             try:
                 for row in eligible:
-                    folder = pending/row['name']; folder.mkdir()
+                    folder = pending/row['name']
+                    folder.mkdir()
                     for item in row['recognition']['images']:
-                        original = Path(item['file']); target = folder/(item['face']+original.suffix.lower())
+                        original = Path(item['file'])
+                        target = folder/(item['face']+original.suffix.lower())
                         shutil.copy2(original, target)
                         if w.sha(original)!=item['sha256'] or w.sha(target)!=item['sha256']:
                             raise ValueError('复制校验失败，请重新读取。')
@@ -878,7 +896,8 @@ class App:
             if reason:
                 raise ValueError(reason.replace('已停止本批处理', '暂不能开始'))
             stamp = dt.datetime.now().strftime('%Y%m%d-%H%M%S')+'-'+secrets.token_hex(3)
-            root = self.runs/stamp; root.mkdir()
+            root = self.runs/stamp
+            root.mkdir()
             job = dict(id=stamp, status='starting', created=time.time(), source=str(source), single=scan['single'],
                        names=names, model=model, protection_policy='none', review_fallback='preserve-source', lighting_profile='accepted-shadow-lift-v2', bottom_alignment=resume_job.get('bottom_alignment','appearance') if resume_job else 'appearance', concurrency=min(jobs, len(names)), requested_concurrency=jobs,
                        source_body_reference_review=reference_review, side_candidate_review=side_review,
@@ -898,10 +917,12 @@ class App:
             elif resume_job:
                 job.update(resume_geometry_from=resume_job['work'], parent_job_id=resume_job['id'],
                            message='准备继续未完成步骤；复用已校验的本批几何结果')
-            self.jobs[stamp] = job; self.cancel_events[stamp] = threading.Event()
+            self.jobs[stamp] = job
+            self.cancel_events[stamp] = threading.Event()
             self.update(job)
             thread = threading.Thread(target=self.run, args=(job,), daemon=True)
-            self.threads[stamp] = thread; thread.start()
+            self.threads[stamp] = thread
+            thread.start()
             return self.snapshot(job)
 
     def retry_names(self, job):
@@ -976,10 +997,14 @@ class App:
         return rows
 
     def run(self, job):
-        proc = None; guard = None; started = time.monotonic(); event = self.cancel_events[job['id']]
+        proc = None
+        guard = None
+        started = time.monotonic()
+        event = self.cancel_events[job['id']]
         try:
             guard = r9_guard_context()
-            initial = host_sample(); n = job['concurrency']
+            initial = host_sample()
+            n = job['concurrency']
             if type(n) is not int or not 1 <= n <= 8:
                 raise ValueError('并发数需为 1–8，未启动子进程')
             cmd = [sys.executable, '-m', 'phone_texture', 'auto', job['source'], '--work', job['work'],
@@ -1038,14 +1063,18 @@ class App:
                         r9_worker_members(proc)
                     paused = r9_paused_seconds(guard)
                     elapsed = time.monotonic()-started
-                    sample = host_sample(); reason = guard_reason(sample, initial)
+                    sample = host_sample()
+                    reason = guard_reason(sample, initial)
                     self.update(job, host=sample, elapsed=elapsed, guard_paused_seconds=paused, active_elapsed=max(0., elapsed-paused))
                     if event.is_set() or reason:
                         self.update(job, status='stopping', message=reason or '正在停止所有处理进程…')
-                        stop_group(proc); break
+                        stop_group(proc)
+                        break
                     # A stalled model must not keep the only queue forever.
                     if elapsed-paused > max(900, len(job['names'])*300):
-                        reason = '本批长时间未结束，已停止。请查看日志后重试。'; stop_group(proc); break
+                        reason = '本批长时间未结束，已停止。请查看日志后重试。'
+                        stop_group(proc)
+                        break
                     event.wait(1)
             self.update(job, worker_returncode=proc.returncode)
             if reason or event.is_set():
@@ -1079,11 +1108,13 @@ class App:
             result = dict(job)
         # Older batches keep their original on-disk layout and retry destination.
         result.setdefault('output_base', str(Path(job['root']).parent))
-        rows = []; units = 0
+        rows = []
+        units = 0
         for name in result['names']:
             case = Path(result['work'])/'cases'/name
             reader = read_status if compact else read
-            done = reader(case/'result.json'); live = reader(case/'live-progress.json')
+            done = reader(case/'result.json')
+            live = reader(case/'live-progress.json')
             complete = bool(done.get('six_faces_generated',done.get('six_faces_processed'))) and done.get('status')!='failed'
             processing = processing_state(done)
             if compact:
@@ -1132,7 +1163,8 @@ class App:
             if job['status'] == 'packaging':
                 raise ValueError('图片已处理完，正在保存结果，请稍候。')
             if job['status'] in ACTIVE:
-                self.cancel_events[id].set(); self.update(job, status='stopping', message='正在停止所有处理进程…')
+                self.cancel_events[id].set()
+                self.update(job, status='stopping', message='正在停止所有处理进程…')
         return self.snapshot(job)
 
     def shutdown(self):
@@ -1143,7 +1175,8 @@ class App:
 
     def artifact(self, query):
         id, kind = query.get('job'), query.get('kind')
-        job = self.jobs[id]; root = Path(job['root'])
+        job = self.jobs[id]
+        root = Path(job['root'])
         if kind in ('zip', 'overview', 'log'):
             if kind != 'log' and job['status'] not in ('complete','partial','review'):
                 raise ValueError('整批尚未完成，暂不能下载。')
@@ -1216,17 +1249,21 @@ def handler(app):
         def respond(self, data, status=200, mime='application/json; charset=utf-8', filename=None):
             body = json.dumps(data, ensure_ascii=False).encode() if mime.startswith('application/json') else data
             self.send_response(status)
-            self.send_header('Content-Type', mime); self.send_header('Content-Length', str(len(body)))
-            self.send_header('Cache-Control', 'no-store'); self.send_header('X-Content-Type-Options', 'nosniff')
+            self.send_header('Content-Type', mime)
+            self.send_header('Content-Length', str(len(body)))
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('X-Content-Type-Options', 'nosniff')
             self.send_header('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
             if filename:
                 self.send_header('Content-Disposition', "attachment; filename*=UTF-8''"+quote(filename))
-            self.end_headers(); self.wfile.write(body)
+            self.end_headers()
+            self.wfile.write(body)
 
         def do_GET(self):
             try:
                 self.allowed()
-                url = urlparse(self.path); q = {k:v[0] for k,v in parse_qs(url.query).items()}
+                url = urlparse(self.path)
+                q = {k:v[0] for k,v in parse_qs(url.query).items()}
                 if url.path == '/':
                     return self.respond((ASSETS/'index.html').read_bytes().replace(b'__TOKEN__', app.token.encode()), mime='text/html; charset=utf-8')
                 if url.path in ('/app.js', '/style.css'):
@@ -1245,15 +1282,19 @@ def handler(app):
                     if item is None:
                         raise ValueError('无效图片')
                     with Image.open(item['file']) as im:
-                        im=ImageOps.exif_transpose(im).convert('RGB');im.thumbnail((320,320))
-                        buf=io.BytesIO();im.save(buf,format='JPEG',quality=85)
+                        im=ImageOps.exif_transpose(im).convert('RGB')
+                        im.thumbnail((320,320))
+                        buf=io.BytesIO()
+                        im.save(buf,format='JPEG',quality=85)
                     return self.respond(buf.getvalue(),mime='image/jpeg')
                 if url.path == '/api/artifact':
                     p = app.artifact(q)
                     if q.get('thumb') == '1' and p.suffix.lower() in EXTENSIONS:
                         with Image.open(p) as im:
-                            im = ImageOps.exif_transpose(im).convert('RGBA'); im.thumbnail((500, 500))
-                            buf = io.BytesIO(); im.save(buf, format='PNG')
+                            im = ImageOps.exif_transpose(im).convert('RGBA')
+                            im.thumbnail((500, 500))
+                            buf = io.BytesIO()
+                            im.save(buf, format='PNG')
                         return self.respond(buf.getvalue(), mime='image/png')
                     self.send_response(200)
                     self.send_header('Content-Type', mimetypes.guess_type(p.name)[0] or 'application/octet-stream')
@@ -1329,7 +1370,8 @@ def main(argv=None):
     p.add_argument('--saved-review-manifest-sha256')
     args = p.parse_args(argv)
     # A home-level lock also prevents multiple queues on different ports.
-    home = args.home.expanduser().resolve(); home.mkdir(parents=True, exist_ok=True)
+    home = args.home.expanduser().resolve()
+    home.mkdir(parents=True, exist_ok=True)
     lockfile = (home/'.service.lock').open('a')
     try:
         fcntl.flock(lockfile, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1355,7 +1397,9 @@ def main(argv=None):
     except KeyboardInterrupt:
         pass
     finally:
-        app.shutdown(); server.server_close(); lockfile.close()
+        app.shutdown()
+        server.server_close()
+        lockfile.close()
     return 0
 
 

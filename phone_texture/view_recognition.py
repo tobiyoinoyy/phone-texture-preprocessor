@@ -34,7 +34,8 @@ def edge_feature(rgb):
     mag = cv2.GaussianBlur(np.minimum(mag, 100), (9, 9), 2)
     # This is the capture profile, not a crop or mask applied to output images.
     # Downweight the support and printed paper in the same region for all views.
-    mag[140:] = 0; mag[80:, 83:109] = 0
+    mag[140:] = 0
+    mag[80:, 83:109] = 0
     vector = cv2.resize(mag, (48, 48)).ravel()
     return vector / (np.linalg.norm(vector) + 1e-8)
 
@@ -97,7 +98,8 @@ def _outline_registration(feature, references):
     target=np.median(np.stack(references),axis=0).reshape(48,48)[outer]
     norm=float(np.linalg.norm(target))
     if norm<=1e-8:raise ValueError('Frozen atlas lacks plate outline support')
-    target=target/norm;grid=np.asarray(feature).reshape(48,48)
+    target=target/norm
+    grid=np.asarray(feature).reshape(48,48)
     best=(-1.,None,None)
     def consider(scale,dx,dy):
         nonlocal best
@@ -105,7 +107,8 @@ def _outline_registration(feature, references):
         matrix=np.array([[scale,0,23.5*(1-scale)+dx],
                          [0,scale,23.5*(1-scale)+dy]],np.float32)
         aligned=cv2.warpAffine(grid,matrix,(48,48),flags=cv2.INTER_LINEAR)
-        values=aligned[outer];support=float(np.linalg.norm(values))
+        values=aligned[outer]
+        support=float(np.linalg.norm(values))
         score=float(values@target/(support+1e-8))
         if score>best[0]:best=(score,(float(scale),float(dx),float(dy)),matrix)
     for scale in np.linspace(.90,1.10,11):
@@ -132,7 +135,8 @@ def _plate_source_support(rgb,matrix,face):
     small=cv2.resize(rgb,(48,48),interpolation=cv2.INTER_AREA).astype(np.float32)
     aligned=cv2.warpAffine(small,matrix,(48,48),flags=cv2.INTER_LINEAR)
     valid=cv2.warpAffine(np.ones((48,48),np.float32),matrix,(48,48),flags=cv2.INTER_LINEAR)>.999
-    gray=aligned.mean(axis=2);gy=np.abs(np.gradient(gray,axis=0))
+    gray=aligned.mean(axis=2)
+    gy=np.abs(np.gradient(gray,axis=0))
     # The atlas intentionally suppresses the stand/lower label. Verify the
     # lower body on both sides of that label from the uncensored source RGB.
     bottoms=[]
@@ -152,7 +156,8 @@ def _plate_source_support(rgb,matrix,face):
         raise ValueError('Plate lower corners do not support one upright body')
     proof=dict(bottom_edge_rows=bottoms)
     if face=='front':
-        glass=gray[12:31,18:30];background=np.concatenate([gray[12:31,3:10].ravel(),gray[12:31,38:45].ravel()])
+        glass=gray[12:31,18:30]
+        background=np.concatenate([gray[12:31,3:10].ravel(),gray[12:31,38:45].ravel()])
         if not valid[12:31,3:45].all():raise ValueError('Front glass witness leaves source image')
         contrast=float(np.median(background)-np.median(glass))
         fraction=float(np.mean(glass<np.median(background)-40))
@@ -171,11 +176,13 @@ def register_plate(rgb,feature,refs,arrays):
         aligned=cv2.warpAffine(np.asarray(feature).reshape(48,48),matrix,(48,48),flags=cv2.INTER_LINEAR).ravel()
         aligned=aligned/(np.linalg.norm(aligned)+1e-8)
         scores={face:max(float(aligned@arrays[r['id']+'_edge']) for r in refs if r['face']==face) for face in FACES}
-        ranked=sorted(scores,key=scores.get,reverse=True);face=ranked[0]
+        ranked=sorted(scores,key=scores.get,reverse=True)
+        face=ranked[0]
         proof.update(scores=scores,face=face,score=scores[face],margin=scores[face]-scores[ranked[1]])
         if face not in ('front','back') or scores[face]<.90 or proof['margin']<.025:
             raise ValueError('Registered view fails unchanged class score/margin gates')
-        _,interior=_plate_regions();inside=aligned.reshape(48,48)[interior]
+        _,interior=_plate_regions()
+        inside=aligned.reshape(48,48)[interior]
         energy=float(np.linalg.norm(inside))
         relevant=[r for r in refs if r['face']==face]
         reference_energy=[float(np.linalg.norm(arrays[r['id']+'_edge'].reshape(48,48)[interior])) for r in relevant]
@@ -205,12 +212,15 @@ def register_plate(rgb,feature,refs,arrays):
 
 
 def _recognize_atlas(path, exclude_group=None):
-    rgb = read_rgb(path); feature = edge_feature(rgb)
+    rgb = read_rgb(path)
+    feature = edge_feature(rgb)
     meta, arrays = atlas()
     refs = [r for r in meta['references'] if r['group'] != exclude_group]
     scores = {face:max(float(feature @ arrays[r['id']+'_edge']) for r in refs if r['face']==face) for face in FACES}
     ranked = sorted(scores, key=scores.get, reverse=True)
-    best = ranked[0]; score = scores[best]; margin = score-scores[ranked[1]]
+    best = ranked[0]
+    score = scores[best]
+    margin = score-scores[ranked[1]]
     result = dict(face=None, suggested_face=best, score=round(score,5), margin=round(margin,5),
                   method='edge_atlas', profile=PROFILE, scores=scores)
     if score < .90:
@@ -223,7 +233,8 @@ def _recognize_atlas(path, exclude_group=None):
                     scores=registration['scores'],score=round(registration['score'],5),
                     margin=round(registration['margin'],5),reason=None)
                 return result
-        result['reason'] = '画面与当前拍摄规范差异较大'; return result
+        result['reason'] = '画面与当前拍摄规范差异较大'
+        return result
     if best in ('left', 'right'):
         # Fine edges resolve buttons/antenna layout that a coarse silhouette
         # loses. Compare both orientations to reject mirrored side photos.
@@ -236,7 +247,8 @@ def _recognize_atlas(path, exclude_group=None):
         a,b = detail[order[0]],detail[order[1]]
         result.update(method='multiscale_side_edges', side_scores=detail, mirror_score=mirrored)
         if a-mirrored < .015:
-            hardware = hardware_feature(feature); flipped = hardware_feature(mirror)
+            hardware = hardware_feature(feature)
+            flipped = hardware_feature(mirror)
             fine = {face:max(float(hardware @ hardware_feature(arrays[r['id']+'_side']))
                             for r in refs if r['face']==face) for face in ('left','right')}
             flipped_score = max(float(flipped @ hardware_feature(arrays[r['id']+'_side']))
@@ -246,12 +258,15 @@ def _recognize_atlas(path, exclude_group=None):
             # A mirror winning either comparison remains rejected.
             if (a <= mirrored or max(fine,key=fine.get) != order[0]
                     or fine[order[0]] < .90 or fine[order[0]]-flipped_score < .01):
-                result['reason'] = '疑似镜像或侧面方向不确定'; return result
+                result['reason'] = '疑似镜像或侧面方向不确定'
+                return result
         if a < .90 or a-b < .035:
-            result['reason'] = '左右侧面特征不足'; return result
+            result['reason'] = '左右侧面特征不足'
+            return result
         best = order[0]
     elif margin < .025:
-        result['reason'] = '方向识别不确定'; return result
+        result['reason'] = '方向识别不确定'
+        return result
     result.update(face=best, reason=None)
     return result
 
@@ -279,7 +294,8 @@ def recognize(path, exclude_group=None):
     if (result['face'] is None and result['suggested_face'] in ('top','bottom')
             and result['score']>=.90):
         from .source_cap_recognition import classify
-        proof=classify(read_rgb(path));result['independent_cap_RGB']=proof
+        proof=classify(read_rgb(path))
+        result['independent_cap_RGB']=proof
         selected=proof.get('face')
         if (selected is not None and result['scores'][selected]>=.90 and
                 result['scores'][selected]-max(result['scores'][f] for f in FACES if f not in ('top','bottom'))>=.025):
@@ -341,7 +357,8 @@ def standard_back_match(path):
 
 
 def inspect_images(paths, standard=False):
-    images = []; errors = []
+    images = []
+    errors = []
     if len(paths) != 6:
         return dict(images=[], complete=False, errors=[f'需要 6 张原图，当前 {len(paths)} 张'])
     for path in sorted(paths):

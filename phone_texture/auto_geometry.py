@@ -17,7 +17,8 @@ def trim_visible_canvas(image, paper=None):
     This crops source pixels only. It never thresholds the retained alpha,
     erodes corners, resizes a face, or trims a real paper tail.
     """
-    a=np.array(image.convert('RGBA'));h,w=a.shape[:2]
+    a=np.array(image.convert('RGBA'))
+    h,w=a.shape[:2]
     core=a[...,3]>=128
     if not core.any():raise ValueError('No visible body for tight canvas')
     retained=core.copy()
@@ -28,7 +29,8 @@ def trim_visible_canvas(image, paper=None):
     yy,xx=np.nonzero(retained)
     box=[max(0,int(xx.min())-1),max(0,int(yy.min())-1),
          min(w,int(xx.max())+2),min(h,int(yy.max())+2)]
-    outside=np.ones((h,w),bool);outside[box[1]:box[3],box[0]:box[2]]=False
+    outside=np.ones((h,w),bool)
+    outside[box[1]:box[3],box[0]:box[2]]=False
     if np.any(outside&retained):raise ValueError('Tight canvas would clip visible body or paper')
     result=image.crop(box)
     return result,dict(method='visible_alpha_body_bbox_with_one_pixel_antialias',
@@ -41,9 +43,11 @@ def trim_visible_canvas(image, paper=None):
 
 def consensus_line(x,y,tolerance,max_slope,min_fraction=.6):
     """Bounded-residual source-point consensus, with explicit outlier support."""
-    x=np.asarray(x,float);y=np.asarray(y,float)
+    x=np.asarray(x,float)
+    y=np.asarray(y,float)
     if len(x)<12 or np.ptp(x)<4:raise ValueError('Too few independent edge samples')
-    indices=np.unique(np.linspace(0,len(x)-1,min(24,len(x))).astype(int));best=None
+    indices=np.unique(np.linspace(0,len(x)-1,min(24,len(x))).astype(int))
+    best=None
     for i in indices:
         for j in indices:
             if x[j]-x[i]<np.ptp(x)*.3:continue
@@ -68,18 +72,25 @@ def principal(alpha, threshold=128):
     labels, n = ndimage.label(alpha >= threshold)
     if not n:
         raise ValueError('No opaque phone foreground')
-    sizes = np.bincount(labels.ravel()); sizes[0] = 0
+    sizes = np.bincount(labels.ravel())
+    sizes[0] = 0
     return labels == sizes.argmax()
 
 
 def _plate_axis_strict(rgba,raw_rgb,rows):
     """Deskew from independently visible long sides, never a stand contact."""
-    mask=principal(rgba[...,3]);h,w=mask.shape;ys=rows[int(len(rows)*.2):int(len(rows)*.8)];fits=[];proof=[]
+    mask=principal(rgba[...,3])
+    h,w=mask.shape
+    ys=rows[int(len(rows)*.2):int(len(rows)*.8)]
+    fits=[]
+    proof=[]
     gradients=np.linalg.norm(np.gradient(ndimage.gaussian_filter1d(raw_rgb.astype(float),.8,axis=1),axis=1),axis=2)
     for side,values in [('left',np.argmax(mask[ys],axis=1)),('right',w-1-np.argmax(mask[ys,::-1],axis=1))]:
         line,keep,error=consensus_line(ys+.5,values.astype(float),2.5,np.tan(np.deg2rad(4)))
-        xx=np.rint(np.polyval(line,ys+.5)[:,None]+np.arange(-4,5)).astype(int);xx=np.clip(xx,0,w-1)
-        g=gradients[ys[:,None],xx];observed=xx[np.arange(len(ys)),np.argmax(g,axis=1)]
+        xx=np.rint(np.polyval(line,ys+.5)[:,None]+np.arange(-4,5)).astype(int)
+        xx=np.clip(xx,0,w-1)
+        g=gradients[ys[:,None],xx]
+        observed=xx[np.arange(len(ys)),np.argmax(g,axis=1)]
         rgb,rkeep,rerror=consensus_line(ys+.5,observed.astype(float),2.5,np.tan(np.deg2rad(4)))
         discrepancy=float(np.max(np.abs(np.polyval(rgb,ys[[0,-1]])-np.polyval(line,ys[[0,-1]]))))
         orientation_error=float(abs(rgb[0]-line[0])*np.ptp(ys))
@@ -108,8 +119,10 @@ def plate_axis(rgba,raw_rgb,rows,*,exclude_front_controls=False):
     try:return _plate_axis_strict(rgba,raw_rgb,rows)
     except ValueError as strict_error:
         original_error=str(strict_error)
-    mask=principal(rgba[...,3]);h,w=mask.shape
-    ys=rows[int(len(rows)*.2):int(len(rows)*.8)];span=np.ptp(ys)
+    mask=principal(rgba[...,3])
+    h,w=mask.shape
+    ys=rows[int(len(rows)*.2):int(len(rows)*.8)]
+    span=np.ptp(ys)
     values=[np.argmax(mask[ys],axis=1),w-1-np.argmax(mask[ys,::-1],axis=1)]
     alpha=[]
     for value in values:
@@ -120,19 +133,24 @@ def plate_axis(rgba,raw_rgb,rows,*,exclude_front_controls=False):
     if sum(v is not None for v in alpha)!=1:raise ValueError(original_error)
     anchor=next(v[0] for v in alpha if v is not None)
     gradients=np.linalg.norm(np.gradient(ndimage.gaussian_filter1d(raw_rgb.astype(float),.8,axis=1),axis=1),axis=2)
-    proof=[];axis=[]
+    proof=[]
+    axis=[]
     for side,value,fit in zip(('left','right'),values,alpha):
         if fit is None:
             proposal=np.polyfit(ys+.5,value.astype(float),1)
             radius=8
             centers=np.polyval(proposal,ys+.5)
         else:
-            proposal,_,_=fit;radius=4;centers=value
-        xx=np.rint(centers[:,None]+np.arange(-radius,radius+1)).astype(int);xx=np.clip(xx,0,w-1)
+            proposal,_,_=fit
+            radius=4
+            centers=value
+        xx=np.rint(centers[:,None]+np.arange(-radius,radius+1)).astype(int)
+        xx=np.clip(xx,0,w-1)
         strength=gradients[ys[:,None],xx]
         observed=xx[np.arange(len(ys)),np.argmax(strength,axis=1)]
         rgb,keep,error=consensus_line(ys+.5,observed.astype(float),2.5,np.tan(np.deg2rad(4)))
-        supported=strength.max(axis=1)>3;ends=max(1,int(len(ys)*.2))
+        supported=strength.max(axis=1)>3
+        ends=max(1,int(len(ys)*.2))
         if min(supported.mean(),supported[:ends].mean(),supported[-ends:].mean())<.6:
             raise ValueError('Fallback body axis lacks two-ended raw RGB edge support')
         agreement=float(abs(rgb[0]-anchor[0])*span)
@@ -175,14 +193,18 @@ def plate_axis(rgba,raw_rgb,rows,*,exclude_front_controls=False):
 
 def fixed_slope_consensus(x,y,slope,tolerance=3):
     """Estimate a physical cross-edge offset after locking the body axis."""
-    x=np.asarray(x,float);y=np.asarray(y,float);intercepts=y-slope*x
+    x=np.asarray(x,float)
+    y=np.asarray(y,float)
+    intercepts=y-slope*x
     if len(x)<20:raise ValueError('Too few independent cross-edge samples')
-    base=int(np.floor(intercepts.min()));bins=np.rint(intercepts-base).astype(int)
+    base=int(np.floor(intercepts.min()))
+    bins=np.rint(intercepts-base).astype(int)
     center=base+ndimage.gaussian_filter1d(np.bincount(bins).astype(float),1).argmax()
     keep=np.abs(intercepts-center)<=tolerance
     if keep.mean()<.6 or not np.any(keep&(x<x.min()+np.ptp(x)*.2)) or not np.any(keep&(x>x.max()-np.ptp(x)*.2)):
         raise ValueError('Cross-edge lacks two-ended body-axis consensus')
-    offset=float(np.median(intercepts[keep]));residual=np.abs(intercepts-offset)
+    offset=float(np.median(intercepts[keep]))
+    residual=np.abs(intercepts-offset)
     keep=residual<=tolerance
     if keep.mean()<.6:raise ValueError('Cross-edge source support changed after fitting')
     return np.array([slope,offset]),keep,float(np.percentile(residual[keep],95))
@@ -255,34 +277,50 @@ def plate_plane_from_own_corners(rgba,raw_rgb,wide_rows):
     curve is measured, never copied as image pixels or from another SKU. The
     mirrored curve is fitted to both exposed bottom corners, not the stand.
     """
-    mask=principal(rgba[...,3]);h,w=mask.shape
+    mask=principal(rgba[...,3])
+    h,w=mask.shape
     ys=wide_rows[int(len(wide_rows)*.2):int(len(wide_rows)*.8)]
-    left=np.argmax(mask[ys],axis=1);right=w-1-np.argmax(mask[ys,::-1],axis=1)
+    left=np.argmax(mask[ys],axis=1)
+    right=w-1-np.argmax(mask[ys,::-1],axis=1)
     l,_,_=consensus_line(ys+.5,left.astype(float),2.5,np.tan(np.deg2rad(4)))
     r,_,_=consensus_line(ys+.5,right.astype(float),2.5,np.tan(np.deg2rad(4)))
     if abs(l[0]-r[0])*len(ys)<=4:
-        slope=float((l[0]+r[0])/2);normal=np.sqrt(1+slope*slope)
-        uleft=float(np.percentile((left-slope*ys)/normal,75));uright=float(np.percentile((right-slope*ys)/normal,25));width=uright-uleft
+        slope=float((l[0]+r[0])/2)
+        normal=np.sqrt(1+slope*slope)
+        uleft=float(np.percentile((left-slope*ys)/normal,75))
+        uright=float(np.percentile((right-slope*ys)/normal,25))
+        width=uright-uleft
         cols=np.arange(max(0,int(left.min())-12),min(w,int(right.max())+13))
         cols=cols[mask[:,cols].any(axis=0)]
-        top=np.argmax(mask[:,cols],axis=0);tu=(cols-slope*top)/normal;tv=(slope*cols+top)/normal
+        top=np.argmax(mask[:,cols],axis=0)
+        tu=(cols-slope*top)/normal
+        tv=(slope*cols+top)/normal
         core=(tu>uleft+.25*width)&(tu<uright-.25*width)
-        vtop=float(np.median(tv[core]));valid=(tu>=uleft)&(tu<=uright)&(tv<vtop+.28*width)
-        order=np.argsort(tu[valid]);curve_u=tu[valid][order];curve_v=tv[valid][order]-vtop
-        bottom=h-1-np.argmax(mask[::-1,cols],axis=0);bu=(cols-slope*bottom)/normal;bv=(slope*cols+bottom)/normal
-        lc=(bu>uleft+.025*width)&(bu<uleft+.22*width);rc=(bu>uright-.22*width)&(bu<uright-.025*width)
+        vtop=float(np.median(tv[core]))
+        valid=(tu>=uleft)&(tu<=uright)&(tv<vtop+.28*width)
+        order=np.argsort(tu[valid])
+        curve_u=tu[valid][order]
+        curve_v=tv[valid][order]-vtop
+        bottom=h-1-np.argmax(mask[::-1,cols],axis=0)
+        bu=(cols-slope*bottom)/normal
+        bv=(slope*cols+bottom)/normal
+        lc=(bu>uleft+.025*width)&(bu<uleft+.22*width)
+        rc=(bu>uright-.22*width)&(bu<uright-.025*width)
         usable=(lc|rc)&(bottom<h-8)
         estimate=bv+np.interp(bu,curve_u,curve_v)
         usable &= (estimate-vtop>1.7*width)&(estimate-vtop<2.4*width)
         if min(np.count_nonzero(usable&lc),np.count_nonzero(usable&rc))<20:raise ValueError('Both lower corners must be exposed')
         histogram=ndimage.gaussian_filter1d(np.bincount(np.maximum(0,np.rint(estimate[usable]).astype(int))),1.)
-        center=float(histogram.argmax());keep=usable&(np.abs(estimate-center)<=3)
+        center=float(histogram.argmax())
+        keep=usable&(np.abs(estimate-center)<=3)
         fractions=[float(np.count_nonzero(keep&side)/np.count_nonzero(usable&side)) for side in (lc,rc)]
         if min(fractions)<.6:raise ValueError('Upper/lower corner curves disagree')
-        plane=float(np.median(estimate[keep]));residual=float(np.percentile(np.abs(estimate[keep]-plane),95))
+        plane=float(np.median(estimate[keep]))
+        residual=float(np.percentile(np.abs(estimate[keep]-plane),95))
         if residual>3:raise ValueError('Corner-derived plate plane exceeds residual limit')
         gradient=np.linalg.norm(np.gradient(ndimage.gaussian_filter1d(raw_rgb.astype(np.float32),.8,axis=0),axis=0),axis=2)
-        xx=cols[keep];yy=bottom[keep]
+        xx=cols[keep]
+        yy=bottom[keep]
         edge=np.max(gradient[np.clip(yy[:,None]+np.arange(-2,3),0,h-1),xx[:,None]],axis=1)
         if np.mean(edge>3)<.6:raise ValueError('Corner contour lacks independent raw RGB support')
         line=np.array([-slope,normal*plane])
@@ -295,7 +333,8 @@ def plate_plane_from_own_corners(rgba,raw_rgb,wide_rows):
     # Mild trapezoid perspective taper (4..24 px across the shaft): mirror the
     # phone's own top-left/top-right curves along its actual fitted side rails.
     model = _top_corner_sag_model(mask, wide_rows, max_taper_px=24.0)
-    cols = model['cols']; slope = model['slope']
+    cols = model['cols']
+    slope = model['slope']
     bottom = h - 1 - np.argmax(mask[::-1, cols], axis=0)
     l_bot = np.polyval(model['l'], bottom + .5)
     r_bot = np.polyval(model['r'], bottom + .5)
@@ -324,7 +363,8 @@ def plate_plane_from_own_corners(rgba,raw_rgb,wide_rows):
     if residual > 3.2:
         raise ValueError('Corner-derived plate plane exceeds residual limit')
     gradient = np.linalg.norm(np.gradient(ndimage.gaussian_filter1d(raw_rgb.astype(np.float32), .8, axis=0), axis=0), axis=2)
-    xx = cols[keep]; yy = bottom[keep]
+    xx = cols[keep]
+    yy = bottom[keep]
     edge = np.max(gradient[np.clip(yy[:, None] + np.arange(-2, 3), 0, h - 1), xx[:, None]], axis=1)
     if np.mean(edge > 3) < .6:
         raise ValueError('Corner contour lacks independent raw RGB support')
@@ -341,11 +381,13 @@ def plate_plane_from_own_corners(rgba,raw_rgb,wide_rows):
         fb = h - 1 - np.argmax(mask[::-1, fx], axis=0)
         exp_flat = fb < h - 8
         if exp_flat.sum() >= 20:
-            fx_e = fx[exp_flat]; fb_e = fb[exp_flat]
+            fx_e = fx[exp_flat]
+            fb_e = fb[exp_flat]
             deltas = fb_e.astype(float) - np.polyval(line, fx_e + .5)
             near_flat = np.abs(deltas) <= 5.0
             if near_flat.sum() >= 20 and np.percentile(np.abs(deltas[near_flat] - np.median(deltas[near_flat])), 90) <= 1.5:
-                fx_n = fx_e[near_flat]; fb_n = fb_e[near_flat]
+                fx_n = fx_e[near_flat]
+                fb_n = fb_e[near_flat]
                 sy = np.clip(fb_n[:, None] + np.arange(-4, 5), 0, h - 1)
                 g_win = gradient[sy, fx_n[:, None]]
                 rgb_y = sy[np.arange(len(fx_n)), np.argmax(g_win, axis=1)] + .5
@@ -372,7 +414,9 @@ def plate_corner_contact_limit(rgba, raw_rgb, line, corner, support_columns, pap
     silhouette can change. Exposed corners, body reflections and paper stay
     unchanged. A poor correspondence is a failure, never a smaller body.
     """
-    a=np.asarray(rgba);h,w=a.shape[:2];x=np.arange(w,dtype=float)
+    a=np.asarray(rgba)
+    h,w=a.shape[:2]
+    x=np.arange(w,dtype=float)
     base=np.polyval(line,x+.5)
     if 'left_line' in corner:
         l_line = np.asarray(corner['left_line'], float)
@@ -381,14 +425,18 @@ def plate_corner_contact_limit(rgba, raw_rgb, line, corner, support_columns, pap
         sag_l = np.asarray(corner['sag_left'], float)
         sag_r = np.asarray(corner['sag_right'], float)
         curve = _eval_taper_corner_curve(w, base, l_line, r_line, grid, sag_l, sag_r)
-        lx = np.polyval(l_line, base); rx = np.polyval(r_line, base); wb = np.maximum(1.0, rx - lx)
+        lx = np.polyval(l_line, base)
+        rx = np.polyval(r_line, base)
+        wb = np.maximum(1.0, rx - lx)
         xx = x + .5
         corner_columns = ((xx > lx + .025 * wb) & (xx < lx + .24 * wb)) | ((xx > rx - .24 * wb) & (xx < rx - .025 * wb))
         left_side = xx < (lx + rx) / 2
     else:
         curve=base.copy()
-        slope=float(corner['axis_slope']);normal=np.sqrt(1+slope*slope)
-        u0,u1=corner['body_u'];width=u1-u0
+        slope=float(corner['axis_slope'])
+        normal=np.sqrt(1+slope*slope)
+        u0,u1=corner['body_u']
+        width=u1-u0
         for _ in range(4):
             u=(x-slope*curve)/normal
             curve=normal*(corner['bottom_v']-np.interp(u,corner['upper_curve_u'],corner['upper_curve_v']))-slope*x
@@ -403,7 +451,8 @@ def plate_corner_contact_limit(rgba, raw_rgb, line, corner, support_columns, pap
     affected=corner_columns&(bottom>curve+4)&(base>curve+4)&support_columns&present.any(axis=0)
     if paper is not None:
         affected &= ~np.any(np.asarray(paper,dtype=bool)&(np.arange(h)[:,None]>=curve[None,:]-3),axis=0)
-    limit=base.copy();details=[]
+    limit=base.copy()
+    details=[]
     if not affected.any():return limit,dict(method='raw_supported_local_corner_contact',changed_columns=[],corners=[])
     gradient=np.linalg.norm(np.gradient(ndimage.gaussian_filter1d(raw_rgb.astype(np.float32),.8,axis=0),axis=0),axis=2)
     for name,side in [('left',left_side),('right',~left_side)]:
@@ -414,13 +463,15 @@ def plate_corner_contact_limit(rgba, raw_rgb, line, corner, support_columns, pap
         check=np.arange(max(0,cols.min()-8),min(w,cols.max()+9))
         ys=np.rint(curve[check,None]+np.arange(-3,4)).astype(int)
         values=gradient[np.clip(ys,0,h-1),check[:,None]]
-        peak=np.argmax(values,axis=1);strength=values[np.arange(len(check)),peak]
+        peak=np.argmax(values,axis=1)
+        strength=values[np.arange(len(check)),peak]
         measured=ys[np.arange(len(check)),peak].astype(float)
         supported=(strength>3)&(peak>0)&(peak<6)
         if supported.mean()<.6 or supported.sum()<12:
             raise ValueError('Corner contact lacks independent raw RGB boundary support: '+name)
         displacement=measured[supported]-curve[check[supported]]
-        offset=float(np.median(displacement));residual=float(np.percentile(np.abs(displacement-offset),95))
+        offset=float(np.median(displacement))
+        residual=float(np.percentile(np.abs(displacement-offset),95))
         if abs(offset)>2.5 or residual>2.5:
             raise ValueError('Corner contact raw RGB disagrees with own body curve: '+name)
         # Retain a full source pixel beyond the independently measured edge.
@@ -440,7 +491,8 @@ def plate_corner_wedge_limit(rgba, raw_rgb, wide_rows, line, support_columns, pa
     Applies strictly to stand-adjacent bottom-corner columns and retains a
     conservative outer envelope (never cuts inward above the verified bezel).
     """
-    a = np.asarray(rgba); h, w = a.shape[:2]
+    a = np.asarray(rgba)
+    h, w = a.shape[:2]
     mask = principal(a[..., 3])
     xx = np.arange(w, dtype=float) + .5
     base = np.polyval(line, xx)
@@ -455,7 +507,9 @@ def plate_corner_wedge_limit(rgba, raw_rgb, wide_rows, line, support_columns, pa
         return base, None
     present = a[..., 3] > 0
     bottom = h - 1 - np.argmax(present[::-1], axis=0)
-    lx = np.polyval(model['l'], base); rx = np.polyval(model['r'], base); wb = np.maximum(1.0, rx - lx)
+    lx = np.polyval(model['l'], base)
+    rx = np.polyval(model['r'], base)
+    wb = np.maximum(1.0, rx - lx)
     corner_columns = ((xx > lx + .025 * wb) & (xx < lx + .24 * wb)) | ((xx > rx - .24 * wb) & (xx < rx - .025 * wb))
     affected = corner_columns & (bottom > curve + 2.5) & (base > curve + 2.0) & support_columns & present.any(axis=0)
     if paper is not None and paper.any():
@@ -465,7 +519,8 @@ def plate_corner_wedge_limit(rgba, raw_rgb, wide_rows, line, support_columns, pa
     sm = ndimage.gaussian_filter(raw_rgb.astype(np.float32), (.8, .8, 0))
     grad = np.hypot(np.linalg.norm(np.gradient(sm, axis=1), axis=2),
                     np.linalg.norm(np.gradient(sm, axis=0), axis=2))
-    limit = base.copy(); details = []
+    limit = base.copy()
+    details = []
     left_side = xx < (lx + rx) / 2
     offs = np.arange(-5, 9)
     for name, side in (('left', left_side), ('right', ~left_side)):
@@ -554,7 +609,8 @@ def frame_rails(rgba,source_rgb=None):
     colors=ndimage.gaussian_filter1d(source_rgb.astype(np.float32),.8,axis=0)
     gradients=np.linalg.norm(np.gradient(colors,axis=0),axis=2)
     yy=np.polyval(bottom,xx+.5)-.5
-    offsets=np.arange(-6,7);rows=np.rint(yy[:,None]+offsets).astype(int)
+    offsets=np.arange(-6,7)
+    rows=np.rint(yy[:,None]+offsets).astype(int)
     strength=gradients[np.clip(rows,0,alpha.shape[0]-1),xx[:,None]]
     peak=rows[np.arange(len(xx)),np.argmax(strength,axis=1)]
     measured,k,r=_line(xx+.5,peak+.5)
@@ -567,7 +623,9 @@ def frame_rails(rgba,source_rgb=None):
     if np.any(delta < -3) or np.any(delta > 7):
         raise ValueError('RGB outer edge is outside the bounded proposal neighbourhood')
     if np.all(delta>=0):bottom=measured
-    mask = principal(alpha); x0, x1 = extent; width=x1-x0
+    mask = principal(alpha)
+    x0, x1 = extent
+    width=x1-x0
     x = np.arange(int(x0+.04*width), int(x1-.04*width))
     tops = np.argmax(mask[:, x], axis=0)
     intercept = tops-bottom[0]*(x+.5)
@@ -689,7 +747,8 @@ def _trim_frame_stand_lip(a, original, raw, top, bottom, x_extent):
     lbl, n = ndimage.label(stand_cols)
     if not n:
         return None
-    sizes = np.bincount(lbl); sizes[0] = 0
+    sizes = np.bincount(lbl)
+    sizes[0] = 0
     main_stand = lbl == int(sizes.argmax())
     s_idx = np.flatnonzero(main_stand)
     span_frac = len(s_idx) / float(bw)
@@ -803,7 +862,8 @@ def _trim_frame_stand_lip(a, original, raw, top, bottom, x_extent):
 
 
 def frame_geometry(matte, face, stage_sink=None,source_image=None,separate_support_edge=True, *, model=None):
-    a=np.array(matte.convert('RGBA')); original=a.copy()
+    a=np.array(matte.convert('RGBA'))
+    original=a.copy()
     raw=np.array(source_image.convert('RGB')) if source_image else None
     side_button_trim=None
     if face == 'top':
@@ -856,7 +916,8 @@ def frame_geometry(matte, face, stage_sink=None,source_image=None,separate_suppo
             top, body_rail = _bottom_upper_body_rail(a,raw,top,bottom,proof['x_extent'])
             if body_rail:
                 proof.update(upper_body_evidence=body_rail, top_rail=top.tolist())
-    x=np.arange(a.shape[1])[None,:]+.5; y=np.arange(a.shape[0])[:,None]
+    x=np.arange(a.shape[1])[None,:]+.5
+    y=np.arange(a.shape[0])[:,None]
     # Preserve native curved endcaps with their segmentation alpha. Rail
     # masking removes only projections/support, with an outward allowance.
     upper=np.ceil(np.polyval(top,x)) if face == 'top' else np.polyval(top,x)-1.
@@ -890,10 +951,13 @@ def frame_geometry(matte, face, stage_sink=None,source_image=None,separate_suppo
     if face == 'top':
         proof['automatic_checks']=verify_top_mask(original,a,top,bottom,proof)
     if stage_sink:
-        stage_sink('source_matte',matte);stage_sink('after_support',Image.fromarray(a))
+        stage_sink('source_matte',matte)
+        stage_sink('after_support',Image.fromarray(a))
     angle=float(np.degrees(np.mean(np.arctan([top[0],bottom[0]])))) if face == 'top' else float(np.degrees(np.arctan(bottom[0])))
     rotated=Image.fromarray(rotate_alpha_safe(a,angle))
-    if stage_sink:stage_sink('after_rotation',rotated);stage_sink('after_crop',rotated)
+    if stage_sink:
+        stage_sink('after_rotation',rotated)
+        stage_sink('after_crop',rotated)
     box=rotated.getchannel('A').getbbox()
     if box is None:raise ValueError('Empty frame after source-derived geometry')
     result=rotated.crop(box)
@@ -913,7 +977,9 @@ def exposed_lower_plane(mask, raw_gradient, x0, x1, last_body_row, paper=None, b
     Mild perspective makes those axes non-perpendicular. Require both exposed
     halves and independent RGB support; never fit the central stand or paper.
     """
-    h,w=mask.shape;bw=x1-x0;options=[]
+    h,w=mask.shape
+    bw=x1-x0
+    options=[]
     max_slope_delta = max(4.0, .0045 * bw) / max(1.0, bw)
     for lo,hi in ((.12,.28),(.14,.30),(.16,.30)):
         x=np.r_[np.arange(int(x0+lo*bw),int(x0+hi*bw)),
@@ -962,7 +1028,8 @@ def front_lower_closure(mask,raw_rgb,x0,x1,last_body_row,source_alpha=None):
     Chrome can have several stronger internal RGB transitions. This fallback
     does not select an inward reflection as the silhouette or paint a rim.
     """
-    h,w=mask.shape;bw=x1-x0
+    h,w=mask.shape
+    bw=x1-x0
     x=np.r_[np.arange(int(x0+.30*bw),int(x0+.45*bw)),
             np.arange(int(x0+.55*bw),int(x0+.70*bw))]
     edge=h-np.argmax(mask[::-1,x],axis=0)
@@ -975,7 +1042,8 @@ def front_lower_closure(mask,raw_rgb,x0,x1,last_body_row,source_alpha=None):
     # Retain every near-body opaque source row rather than cutting at a
     # stronger inner glass/chrome reflection. Far support projections cannot
     # authorize the rail position.
-    xx=np.arange(int(x0+.1*bw),int(x1-.1*bw));bottom=h-np.argmax(mask[::-1,xx],axis=0)
+    xx=np.arange(int(x0+.1*bw),int(x1-.1*bw))
+    bottom=h-np.argmax(mask[::-1,xx],axis=0)
     witnesses=abs(bottom-np.polyval(line,xx+.5))<=6
     if witnesses.sum()<.4*bw:raise ValueError('Front lower conservation witnesses are insufficient')
     # Conservation and the exposed-edge witnesses must refer to the same
@@ -988,12 +1056,14 @@ def front_lower_closure(mask,raw_rgb,x0,x1,last_body_row,source_alpha=None):
     body_row=int(round(np.polyval(line,(x0+x1)/2)-10))
     body_width_fraction=float(mask[body_row,x0:x1].mean())
     if body_width_fraction<.6:raise ValueError('Front lower closure is a narrow support rather than the phone')
-    sample=np.arange(int(x0+.2*bw),int(x1-.2*bw));yy=np.rint(np.polyval(line,sample+.5)).astype(int)
+    sample=np.arange(int(x0+.2*bw),int(x1-.2*bw))
+    yy=np.rint(np.polyval(line,sample+.5)).astype(int)
     if yy.min()<26 or yy.max()+16>=h:raise ValueError('Front lower RGB closure is clipped')
     gray=np.mean(raw_rgb.astype(float),axis=2)
     inside=np.median(gray[yy[:,None]+np.arange(-25,-14),sample[:,None]],axis=1)
     outside=np.median(gray[yy[:,None]+np.arange(5,16),sample[:,None]],axis=1)
-    groups=np.array_split(outside-inside,2);fractions=[float(np.mean(v>40)) for v in groups]
+    groups=np.array_split(outside-inside,2)
+    fractions=[float(np.mean(v>40)) for v in groups]
     if min(fractions)<.90:raise ValueError('Front lower lacks independent dark glass to background closure')
     proof=dict(method='front_alpha_plateau_with_independent_dark_glass_closure',
         alpha_residual_p95_px=residual,alpha_samples=len(x),source_conservation_outward_px=outward,source_core_alpha_threshold=240,
@@ -1012,7 +1082,8 @@ def paper_without_stand(paper, limit, *, allow_tail=True):
     frame without hanging below the phone), pixels past limit receive no paper
     protection so gray stand lips below the sticker are cut cleanly."""
     if paper is None or not paper.any():return paper
-    h=paper.shape[0];yy=np.arange(h)[:,None]
+    h=paper.shape[0]
+    yy=np.arange(h)[:,None]
     if not allow_tail:
         return paper & (yy <= np.broadcast_to(limit, paper.shape) + .5)
     beyond=paper&(yy>np.broadcast_to(limit,paper.shape)+1)
@@ -1023,18 +1094,27 @@ def paper_without_stand(paper, limit, *, allow_tail=True):
 
 def _plate_geometry_strict(matte, face, paper=None, stage_sink=None,source_image=None,reconstruct_paper_tail=True,_front_closure_evidence=False):
     """Remove the attached stand locally, preserving the segmented round corners."""
-    a=np.array(matte.convert('RGBA'));mask=principal(a[...,3]);h,w=mask.shape
-    widths=mask.sum(axis=1);wide=widths>widths.max()*.8
-    labels,n=ndimage.label(wide);sizes=np.bincount(labels);sizes[0]=0
+    a=np.array(matte.convert('RGBA'))
+    mask=principal(a[...,3])
+    h,w=mask.shape
+    widths=mask.sum(axis=1)
+    wide=widths>widths.max()*.8
+    labels,n=ndimage.label(wide)
+    sizes=np.bincount(labels)
+    sizes[0]=0
     rows=np.flatnonzero(labels==sizes.argmax())
     if len(rows)<.4*h:raise ValueError('No tall, wide phone plate in the photograph')
-    center=mask[rows[len(rows)//2]];xs=np.flatnonzero(center);x0,x1=int(xs[0]),int(xs[-1])+1;bw=x1-x0
+    center=mask[rows[len(rows)//2]]
+    xs=np.flatnonzero(center)
+    x0,x1=int(xs[0]),int(xs[-1])+1
+    bw=x1-x0
     if source_image is None:raise ValueError('Independent raw photograph required for automatic plate geometry')
     raw_rgb=np.array(source_image.convert('RGB'))
     body_slope,axis_proof=plate_axis(a,raw_rgb,rows,exclude_front_controls=face=='front')
     # Clear strips between the round corners and the stand are an independent
     # body measurement. A central RGB maximum can be the stand's white joint.
-    clear_options=[];raw_gradient=np.linalg.norm(np.gradient(ndimage.gaussian_filter1d(raw_rgb.astype(np.float32),.8,axis=0),axis=0),axis=2)
+    clear_options=[]
+    raw_gradient=np.linalg.norm(np.gradient(ndimage.gaussian_filter1d(raw_rgb.astype(np.float32),.8,axis=0),axis=0),axis=2)
     corner_proof=None
     try:
         corner_line,corner_proof=plate_plane_from_own_corners(a,raw_rgb,rows)
@@ -1043,7 +1123,8 @@ def _plate_geometry_strict(matte, face, paper=None, stage_sink=None,source_image
     except ValueError:pass
     for lo,hi in ((.16,.23),(.18,.25),(.20,.27),(.22,.29),(.24,.31)):
         groups=[np.arange(int(x0+lo*bw),int(x0+hi*bw)),np.arange(int(x1-hi*bw),int(x1-lo*bw))]
-        cx=np.concatenate(groups);cb=h-np.argmax(mask[::-1,cx],axis=0)
+        cx=np.concatenate(groups)
+        cb=h-np.argmax(mask[::-1,cx],axis=0)
         clear=cb<h-8
         split=len(groups[0])
         if min(clear[:split].sum(),clear[split:].sum())<12:continue
@@ -1081,8 +1162,12 @@ def _plate_geometry_strict(matte, face, paper=None, stage_sink=None,source_image
         score,alpha_line,rgb_line,n_clear,bands=min(clear_options,key=lambda v:v[0])
         # The RGB transition gives a subpixel contour centre, with original
         # alpha retained at both exposed, already segmented round corners.
-        line=rgb_line;residual=corner_proof['corner_residual_p95_px'] if bands is None else score/2;inlier_fraction=1.
-        yy=np.arange(h)[:,None];xx=np.arange(w)[None,:]+.5;limit=np.polyval(line,xx)
+        line=rgb_line
+        residual=corner_proof['corner_residual_p95_px'] if bands is None else score/2
+        inlier_fraction=1.
+        yy=np.arange(h)[:,None]
+        xx=np.arange(w)[None,:]+.5
+        limit=np.polyval(line,xx)
         base_limit=limit.copy()
         paper_tail_proof=None
         if reconstruct_paper_tail and face=='back' and paper is not None and paper.any():
@@ -1112,8 +1197,10 @@ def _plate_geometry_strict(matte, face, paper=None, stage_sink=None,source_image
                     others = [v for v in clear_options if v[4] is not None]
                     if others:
                         score,alpha_line,rgb_line,n_clear,bands=min(others,key=lambda v:v[0])
-                        line=rgb_line;residual=score/2
-                        limit=np.polyval(line,xx);base_limit=limit.copy()
+                        line=rgb_line
+                        residual=score/2
+                        limit=np.polyval(line,xx)
+                        base_limit=limit.copy()
                         remote=(yy>limit+12)&(a[...,3]>0)
                         far_start=min(h-1,max(0,int(np.min(limit))+12))
                         support_columns=ndimage.binary_dilation((a[far_start:,:,3]>0).any(axis=0),iterations=8)[None,:]
@@ -1151,10 +1238,16 @@ def _plate_geometry_strict(matte, face, paper=None, stage_sink=None,source_image
             if paper is not None:contact &= ~paper
             coverage=np.clip((limit+1-yy)/3.,0,1)
             a[...,3][contact]=np.minimum(a[...,3][contact],np.rint(255*coverage[contact]).astype(np.uint8))
-        if stage_sink:stage_sink('source_matte',matte);stage_sink('after_support',Image.fromarray(a))
-        angle=axis_proof['rotation_ccw_degrees'];rotated=Image.fromarray(rotate_alpha_safe(a,angle))
-        if stage_sink:stage_sink('after_rotation',rotated);stage_sink('after_crop',rotated)
-        box=rotated.getchannel('A').getbbox();result=rotated.crop(box)
+        if stage_sink:
+            stage_sink('source_matte',matte)
+            stage_sink('after_support',Image.fromarray(a))
+        angle=axis_proof['rotation_ccw_degrees']
+        rotated=Image.fromarray(rotate_alpha_safe(a,angle))
+        if stage_sink:
+            stage_sink('after_rotation',rotated)
+            stage_sink('after_crop',rotated)
+        box=rotated.getchannel('A').getbbox()
+        result=rotated.crop(box)
         return result,dict(method='source_exposed_plate_rgb_alpha_consensus_v1',source_size=list(matte.size),
             output_size=list(result.size),body_x=[x0,x1],bottom_rail=line.tolist(),alpha_lower_rail=alpha_line.tolist(),
             clear_bands=bands,exposed_samples=n_clear,lower_edge_residual_p95_px=residual,
@@ -1164,7 +1257,8 @@ def _plate_geometry_strict(matte, face, paper=None, stage_sink=None,source_image
             lower_plane_evidence=lower_plane_proof,
             rotation_ccw_degrees=angle,canvas_trim_xyxy=list(box),rgb_painted=False,
             review_reasons=['heuristic_support_cut','complete_outline_requires_review']+(['source_contact_appearance_unverified'] if lower_plane_proof and lower_plane_proof.get('method')=='front_alpha_plateau_with_independent_dark_glass_closure' else []))
-    x=np.arange(int(x0+.1*bw),int(x1-.1*bw));bottom=h-np.argmax(mask[::-1,x],axis=0)
+    x=np.arange(int(x0+.1*bw),int(x1-.1*bw))
+    bottom=h-np.argmax(mask[::-1,x],axis=0)
     exposed=(bottom<h-8)&(bottom>rows[-1]-bw*.12)
     if exposed.sum()<.08*bw:raise ValueError('Insufficient exposed plate edge')
     hist=ndimage.gaussian_filter1d(np.bincount(bottom[exposed]),2.)
@@ -1177,17 +1271,22 @@ def _plate_geometry_strict(matte, face, paper=None, stage_sink=None,source_image
     gx=np.arange(int(x0+.20*bw),int(x1-.20*bw))
     color=ndimage.gaussian_filter1d(raw_rgb.astype(np.float32),.8,axis=0)
     gradient=np.linalg.norm(np.gradient(color,axis=0),axis=2)
-    options=[];valid=np.zeros(len(gx),bool);any_strong_rgb=False;weak_shelf_seeds=[]
+    options=[]
+    valid=np.zeros(len(gx),bool)
+    any_strong_rgb=False
+    weak_shelf_seeds=[]
     for seed in seed_candidates:
         search=np.arange(max(0,seed-8),min(h,seed+max(12,int(bw*.02))+1))
         strength=gradient[search[:,None],gx[None,:]]
         local_peak=(strength>=np.roll(strength,1,axis=0))&(strength>=np.roll(strength,-1,axis=0))
-        local_peak[0]=False;local_peak[-1]=False
+        local_peak[0]=False
+        local_peak[-1]=False
         local_peak &= strength>=np.max(strength,axis=0)[None,:]*.20
         # The inner display/rim transition can be stronger than the outer body
         # boundary. Select the last supported source peak, not the brightest one.
         gy=np.max(np.where(local_peak,search[:,None],-1),axis=0)
-        absent=gy<0;gy[absent]=search[np.argmax(strength[:,absent],axis=0)]
+        absent=gy<0
+        gy[absent]=search[np.argmax(strength[:,absent],axis=0)]
         cand_valid=np.max(strength,axis=0)>3
         if paper is not None:cand_valid &= ~paper[np.clip(gy,0,h-1),gx]
         if cand_valid.sum()<.2*bw:
@@ -1199,7 +1298,8 @@ def _plate_geometry_strict(matte, face, paper=None, stage_sink=None,source_image
             try:fitted,kept,error=fixed_slope_consensus(gx[cand_valid]+.5,proposal[cand_valid]+.5,body_slope)
             except ValueError:continue
             if error>3 and kept.mean()>=.6:
-                fitx=gx[cand_valid][kept]+.5;fity=proposal[cand_valid][kept]+.5
+                fitx=gx[cand_valid][kept]+.5
+                fity=proposal[cand_valid][kept]+.5
                 curve=np.polyfit(fitx,fity,2)
                 curve_error=float(np.percentile(np.abs(np.polyval(curve,fitx)-fity),95))
                 displacement=np.polyval(curve,np.array([x0,(x0+x1)/2,x1]))-np.polyval(fitted,np.array([x0,(x0+x1)/2,x1]))
@@ -1224,7 +1324,8 @@ def _plate_geometry_strict(matte, face, paper=None, stage_sink=None,source_image
                 if len(near)>=max(20,eff_exposed.sum()*.6) and abs(float(np.median(near)))<=5 and np.percentile(near,75)<=4:
                     seed_options.append((y_mid,fitted,error,float(kept.mean())))
         if seed_options:
-            options=seed_options;valid=cand_valid
+            options=seed_options
+            valid=cand_valid
             break
     if not any_strong_rgb:
         raise ValueError('Weak source RGB lower boundary')
@@ -1237,7 +1338,9 @@ def _plate_geometry_strict(matte, face, paper=None, stage_sink=None,source_image
                 pass
         raise ValueError('Plate lower boundary is uncertain')
     _,line,residual,inlier_fraction=max(options,key=lambda v:v[0])
-    yy=np.arange(h)[:,None];xx=np.arange(w)[None,:]+.5;limit=np.polyval(line,xx)+1.
+    yy=np.arange(h)[:,None]
+    xx=np.arange(w)[None,:]+.5
+    limit=np.polyval(line,xx)+1.
     paper_tail_proof=None
     if reconstruct_paper_tail and face=='back' and paper is not None and paper.any():
         from .auto_material import source_paper_tail
@@ -1258,15 +1361,21 @@ def _plate_geometry_strict(matte, face, paper=None, stage_sink=None,source_image
     if paper is not None:support &= ~paper
     a[...,3][support]=0
     if corner_wedge_proof and corner_wedge_proof.get('changed_columns'):
-        wedge_cols=np.zeros(w,bool);wedge_cols[corner_wedge_proof['changed_columns']]=True
+        wedge_cols=np.zeros(w,bool)
+        wedge_cols[corner_wedge_proof['changed_columns']]=True
         contact=(yy>=limit-3)&(yy<limit)&mask&wedge_cols[None,:]
         if paper is not None:contact &= ~paper
         coverage=np.clip((limit-yy)/3.,0,1)
         a[...,3][contact]=np.minimum(a[...,3][contact],np.rint(255*coverage[contact]).astype(np.uint8))
-    if stage_sink:stage_sink('source_matte',matte);stage_sink('after_support',Image.fromarray(a))
+    if stage_sink:
+        stage_sink('source_matte',matte)
+        stage_sink('after_support',Image.fromarray(a))
     slope=float(np.polyval(np.polyder(line),(x0+x1)/2))
-    angle=axis_proof['rotation_ccw_degrees'];rotated=Image.fromarray(rotate_alpha_safe(a,angle))
-    if stage_sink:stage_sink('after_rotation',rotated);stage_sink('after_crop',rotated)
+    angle=axis_proof['rotation_ccw_degrees']
+    rotated=Image.fromarray(rotate_alpha_safe(a,angle))
+    if stage_sink:
+        stage_sink('after_rotation',rotated)
+        stage_sink('after_crop',rotated)
     box=rotated.getchannel('A').getbbox()
     if not box:raise ValueError('Empty plate')
     result=rotated.crop(box)
@@ -1280,14 +1389,18 @@ def _plate_geometry_strict(matte, face, paper=None, stage_sink=None,source_image
 
 def check_front_support_residue(image):
     """Reject a bright attached tail; this check never invents a crop line."""
-    a=np.asarray(image.convert('RGBA'));mask=principal(a[...,3])
-    widths=mask.sum(axis=1);wide=np.flatnonzero(widths>widths.max()*.8)
-    last=int(np.flatnonzero(mask.any(axis=1))[-1]);end=int(wide[-1])
+    a=np.asarray(image.convert('RGBA'))
+    mask=principal(a[...,3])
+    widths=mask.sum(axis=1)
+    wide=np.flatnonzero(widths>widths.max()*.8)
+    last=int(np.flatnonzero(mask.any(axis=1))[-1])
+    end=int(wide[-1])
     depth=last-end
     if depth<=max(12,.04*widths.max()):
         return dict(narrow_tail_rows=depth,bright_support_residue=False)
     gray=a[...,:3].mean(axis=2)
-    tail=mask.copy();tail[:end+1]=False
+    tail=mask.copy()
+    tail[:end+1]=False
     inside=mask[max(0,end-30):max(1,end-15)]
     body=gray[max(0,end-30):max(1,end-15)][inside]
     contrast=float(np.median(gray[tail])-np.median(body))

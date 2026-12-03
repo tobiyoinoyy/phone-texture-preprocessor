@@ -44,7 +44,8 @@ def _standard_paper_end(a, proposal, proof):
     peak = int(np.argmax(response))
     if peak==0 or response[peak]<1:
         raise ValueError('Standard bottom paper end lacks independent RGB support')
-    center = int(rows[peak]); search = np.arange(max(rows[0],center-3),min(side_end+1,center+4))
+    center = int(rows[peak])
+    search = np.arange(max(rows[0],center-3),min(side_end+1,center+4))
     local = gy[search[:,None],interior[None,:]]
     ends = search[np.argmax(local,axis=0)]
     supported = local.max(axis=0)>1
@@ -136,12 +137,14 @@ def _glass_plateau_edge(gray, indices, sections, vertical):
 
 def glass_back_rim(image,sticker=None, *, allow_partial=False):
     """Measure the bright glass transition inwards from the body silhouette."""
-    a=np.array(image.convert('RGBA'));h,w=a.shape[:2]
+    a=np.array(image.convert('RGBA'))
+    h,w=a.shape[:2]
     body,body_proof=rear_body_contour(image)
     if sticker is not None and sticker.any():
         # Reconstruct only the illumination coordinate across the occluding
         # paper tail. The photo/alpha and paper pixels are not modified.
-        columns=np.arange(w);bottom=h-1-np.argmax(body[::-1],axis=0)
+        columns=np.arange(w)
+        bottom=h-1-np.argmax(body[::-1],axis=0)
         affected=sticker[int(h*.85):].any(axis=0)
         good=(~affected)&body.any(axis=0)
         if good.sum()<w*.7:raise ValueError('Rear lower body contour is occluded by paper')
@@ -150,13 +153,15 @@ def glass_back_rim(image,sticker=None, *, allow_partial=False):
     distance=ndimage.distance_transform_edt(np.pad(body,1))[1:-1,1:-1]
     # The body contour is a lighting coordinate, not the delivered alpha.
     gray=cv2.cvtColor(a[...,:3],cv2.COLOR_RGB2GRAY).astype(float)
-    ys=np.arange(int(h*.32),int(h*.68));xs=np.arange(int(w*.32),int(w*.68))
+    ys=np.arange(int(h*.32),int(h*.68))
+    xs=np.arange(int(w*.32),int(w*.68))
     opaque=a[...,3]>=128
     edges=[float(np.median(np.argmax(opaque[ys],axis=1))),
            float(np.median(w-1-np.argmax(opaque[ys,::-1],axis=1))),
            float(np.median(np.argmax(opaque[:,xs],axis=0))),
            float(np.median(h-1-np.argmax(opaque[::-1,xs],axis=0)))]
-    widths=[];measurements=[]
+    widths=[]
+    measurements=[]
     for i,(edge,sign) in enumerate(zip(edges,(1,-1,1,-1))):
         offsets=np.arange(3,max(10,int(w*.035)))
         indices=np.rint(edge+sign*offsets).astype(int)
@@ -200,8 +205,10 @@ def glass_back_rim(image,sticker=None, *, allow_partial=False):
                 widths.append(0.)
                 continue
             raise ValueError('Implausible standard rear rim width')
-        widths.append(width);measurements.append(dict(edge=i,width_px=width,gradient=float(values[k])))
-    dy,dx=np.gradient(ndimage.gaussian_filter(distance,3));den=np.maximum(abs(dx)+abs(dy),1e-8)
+        widths.append(width)
+        measurements.append(dict(edge=i,width_px=width,gradient=float(values[k])))
+    dy,dx=np.gradient(ndimage.gaussian_filter(distance,3))
+    den=np.maximum(abs(dx)+abs(dy),1e-8)
     local=(abs(dx)*np.where(dx>=0,widths[0],widths[1])+abs(dy)*np.where(dy>=0,widths[2],widths[3]))/den
     observed = (a[...,3]>0)&(distance<=local)
     if allow_partial:
@@ -277,17 +284,25 @@ def _bottom_apertures(a, gray, remaining):
 
 def job(source,face,folder,structure):
     from PIL import Image
-    image=Image.open(source).convert('RGBA');a=np.array(image);h,w=a.shape[:2]
-    folder=Path(folder);folder.mkdir(parents=True,exist_ok=True)
-    sticker,sticker_proof=paper(image,face);visible=a[...,3]>0
-    domains=[];allowed=np.zeros((h,w),bool);regions=[]
+    image=Image.open(source).convert('RGBA')
+    a=np.array(image)
+    h,w=a.shape[:2]
+    folder=Path(folder)
+    folder.mkdir(parents=True,exist_ok=True)
+    sticker,sticker_proof=paper(image,face)
+    visible=a[...,3]>0
+    domains=[]
+    allowed=np.zeros((h,w),bool)
+    regions=[]
     proof=dict(source_sha256=digest(source),paper=sticker_proof)
     camera_plan = None
     if face=='front':
-        rim,rim_proof=front_metal(image);proof['rim']=rim_proof
+        rim,rim_proof=front_metal(image)
+        proof['rim']=rim_proof
         regions=[('main_surface',rim,[max(18,h*.012),2.],True)]
     elif face=='back':
-        rim,rim_proof,body=glass_back_rim(image,sticker);proof['rim']=rim_proof
+        rim,rim_proof,body=glass_back_rim(image,sticker)
+        proof['rim']=rim_proof
         body_path=save_mask(folder/'body-contour.png',body)
         regions=[('rear_perimeter',rim,[max(18,h*.012),2.],True)]
         from .camera_metal import dual_scope, measure
@@ -308,11 +323,13 @@ def job(source,face,folder,structure):
     else:
         remaining=visible&~sticker
         if face in ('left','right'):
-            lines=np.asarray(structure[face]['antenna_lines']);yy=np.arange(h)[:,None]
+            lines=np.asarray(structure[face]['antenna_lines'])
+            yy=np.arange(h)[:,None]
             proof['material_notes']=list(structure[face].get('material_notes',[]))
             for i in range(len(lines)//2):
                 mask=remaining&(yy>=lines[2*i])&(yy<lines[2*i+1])
-                regions.append((f'antenna_{i}',mask,[max(4,np.median(lines[2*i+1]-lines[2*i])*.3),max(4,w*.2)],False));remaining &= ~mask
+                regions.append((f'antenna_{i}',mask,[max(4,np.median(lines[2*i+1]-lines[2*i])*.3),max(4,w*.2)],False))
+                remaining &= ~mask
             from .iphone17_structure import capsule_mask
             gray=cv2.cvtColor(a[...,:3],cv2.COLOR_RGB2GRAY)
             for index,box in enumerate(structure[face]['hardware_boxes']):
@@ -322,7 +339,8 @@ def job(source,face,folder,structure):
                     proof['material_notes'].append('按键轮廓不清，按实拍边框整体调光')
                     continue
                 cut,_=cv2.threshold(gray[hw].reshape(-1,1),0,255,cv2.THRESH_BINARY+cv2.THRESH_OTSU)
-                dark=hw&(gray<=cut);face_mask=hw&~dark
+                dark=hw&(gray<=cut)
+                face_mask=hw&~dark
                 for suffix,mask in [('inset',dark),('face',face_mask)]:
                     regions.append((f'hardware_{index}_{suffix}',mask,[max(6,h*.008),max(2,w*.05)],False))
                 remaining &= ~hw
@@ -341,13 +359,15 @@ def job(source,face,folder,structure):
                     except ValueError:
                         holes[:]=False
                 if holes.any():
-                    regions.append(('apertures',holes,[max(3,h*.05),max(3,w*.008)],False));remaining &= ~holes
+                    regions.append(('apertures',holes,[max(3,h*.05),max(3,w*.008)],False))
+                    remaining &= ~holes
             # A full-thickness antenna is a supported vertical stripe, not a
             # global lightness threshold applied to arbitrary materials.
             y0,y1=int(h*.2),int(h*.8)
             signal=np.median(gray[y0:y1].astype(float),axis=0)
             from scipy.signal import find_peaks
-            g=np.gradient(ndimage.gaussian_filter1d(signal,.8));peaks,_=find_peaks(abs(g),height=2,distance=3)
+            g=np.gradient(ndimage.gaussian_filter1d(signal,.8))
+            peaks,_=find_peaks(abs(g),height=2,distance=3)
             bands=[]
             witnesses = None
             if face == 'bottom':
@@ -366,8 +386,10 @@ def job(source,face,folder,structure):
                             continue
                     bands.append((min(-g[lo],g[hi]),int(lo),int(hi)))
             if bands:
-                _,lo,hi=max(bands);stripe=remaining&(np.arange(w)[None,:]>=lo)&(np.arange(w)[None,:]<hi)
-                regions.append(('antenna',stripe,[max(3,h*.1),max(2,(hi-lo)*.3)],False));remaining &= ~stripe
+                _,lo,hi=max(bands)
+                stripe=remaining&(np.arange(w)[None,:]>=lo)&(np.arange(w)[None,:]<hi)
+                regions.append(('antenna',stripe,[max(3,h*.1),max(2,(hi-lo)*.3)],False))
+                remaining &= ~stripe
                 proof['antenna_columns']=[lo,hi]
             else:
                 proof['material_notes']=['天线边缘不清，按实拍边框整体调光']
@@ -382,7 +404,9 @@ def job(source,face,folder,structure):
     for name,mask,sigma,contour in regions:
         mask &= visible&~sticker
         if (mask&(a[...,3]>=240)).sum()<20:raise ValueError('Insufficient material evidence: '+name)
-        path=save_mask(folder/(name+'.png'),mask);ref=reference_box(a,mask);allowed|=mask
+        path=save_mask(folder/(name+'.png'),mask)
+        ref=reference_box(a,mask)
+        allowed|=mask
         d=dict(name=name,mask=path,reference_boxes=[ref],sigma=sigma,strength=[.72,0,0],feather=0,correction_smooth=1.5)
         if name=='camera_capsule':
             d['strength']=[0.,0.,0.]

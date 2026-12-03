@@ -10,16 +10,21 @@ def refine_capsule_boundary(distance, alpha, box, original, tolerance):
     A convex hull over granular metal can stand outside a long rail. Search
     only the same already-supported capsule; never bridge a missing cap/rail.
     """
-    h,w=alpha.shape;gy,gx=np.indices((h,w));x0,y0,bw0,bh0=box;best=None
+    h,w=alpha.shape
+    gy,gx=np.indices((h,w))
+    x0,y0,bw0,bh0=box
+    best=None
     for dx in (-1,0,1):
         for dy in (-1,0,1):
             for dw in (-1,0,1):
                 for dh in (-1,0,1):
-                    x,y,bw,bh=x0+dx,y0+dy,bw0+dw,bh0+dh;r=(bw-1)/2
+                    x,y,bw,bh=x0+dx,y0+dy,bw0+dw,bh0+dh
+                    r=(bw-1)/2
                     mask=(gx-x-r)**2+(gy-np.clip(gy,y+r,y+bh-1-r))**2<=r*r
                     iou=np.count_nonzero(mask&original)/np.count_nonzero(mask|original)
                     if iou<.90 or np.any(mask&(alpha<240)):continue
-                    boundary=mask&~ndimage.binary_erosion(mask);yy,xx=np.nonzero(boundary)
+                    boundary=mask&~ndimage.binary_erosion(mask)
+                    yy,xx=np.nonzero(boundary)
                     supported=distance[boundary]<=tolerance
                     sides=[xx<x+bw*.25,xx>x+bw*.75,yy<y+bw*.5,yy>y+bh-bw*.5]
                     support=[float(supported[s].mean()) for s in sides]
@@ -324,16 +329,21 @@ def _hardware_candidate_groups(candidates):
         for j in range(i):
             other=candidates[j][0]
             if np.count_nonzero(mask&other)/min(mask.sum(),other.sum())>.8:
-                neighbors[i].add(j);neighbors[j].add(i)
-    groups=[];visited=set()
+                neighbors[i].add(j)
+                neighbors[j].add(i)
+    groups=[]
+    visited=set()
     for i in range(len(candidates)):
         if i in visited:continue
-        group=set();pending=[i]
+        group=set()
+        pending=[i]
         while pending:
             index=pending.pop()
             if index in group:continue
-            group.add(index);pending.extend(neighbors[index]-group)
-        visited.update(group);groups.append(sorted(group))
+            group.add(index)
+            pending.extend(neighbors[index]-group)
+        visited.update(group)
+        groups.append(sorted(group))
     return groups
 
 
@@ -346,7 +356,9 @@ def _resolve_hardware_conflicts(image,face,candidates,original_error):
     A non-equivalent legacy boundary with its own material witnesses vetoes
     replacement. Nothing here changes source RGB or the final delivery gates.
     """
-    tolerance=max(1.5,image.width*.015);unchanged=[];conflicts=[]
+    tolerance=max(1.5,image.width*.015)
+    unchanged=[]
+    conflicts=[]
     original_conflict=getattr(original_error,'hardware_contour_conflict',None)
     if original_conflict is None:raise original_error
     for indices in _hardware_candidate_groups(candidates):
@@ -359,7 +371,8 @@ def _resolve_hardware_conflicts(image,face,candidates,original_error):
             conflicts.append((indices,group,conflict))
     if not conflicts:raise original_error
     independent,attempts=_independent_hardware_proposals(image,face,existing=unchanged)
-    pixels=np.asarray(image.convert('RGBA'));resolved=[]
+    pixels=np.asarray(image.convert('RGBA'))
+    resolved=[]
 
     def fail(reason,review,cause=None):
         error=ValueError('Ambiguous crossing side hardware contours')
@@ -387,10 +400,13 @@ def _resolve_hardware_conflicts(image,face,candidates,original_error):
             review['independent_distinct_count']=len(unique)
             fail('Exactly one independent material boundary required',review)
         selected,proof=unique[0]
-        distance=ndimage.distance_transform_edt(~selected);comparisons=[];competitors=[]
+        distance=ndimage.distance_transform_edt(~selected)
+        comparisons=[]
+        competitors=[]
         for index,(other,legacy_proof) in zip(indices,group):
             reverse=ndimage.distance_transform_edt(~other)
-            forward_max=float(distance[other].max());reverse_max=float(reverse[selected].max())
+            forward_max=float(distance[other].max())
+            reverse_max=float(reverse[selected].max())
             equivalent=max(forward_max,reverse_max)<=tolerance
             material=_hardware_material_step(pixels,legacy_proof['box'],tolerance)
             comparisons.append(dict(legacy_index=index,
@@ -545,12 +561,16 @@ def _hardware_materials(image, face, gray=None, *, lighting_only=False):
     """
     if face not in ('left', 'right'):
         raise ValueError('Side hardware requires left or right')
-    a = np.asarray(image.convert('RGBA')); h, w = a.shape[:2]
+    a = np.asarray(image.convert('RGBA'))
+    h, w = a.shape[:2]
     if gray is None:
         gray = cv2.cvtColor(a[..., :3], cv2.COLOR_RGB2GRAY)
     edges = cv2.Canny(cv2.GaussianBlur(gray, (0, 0), max(1., w*.008)), 4, 12)
     distance = ndimage.distance_transform_edt(edges == 0)
-    candidates = []; refinements=[]; blemished=[]; gy, gx = np.indices((h, w))
+    candidates = []
+    refinements=[]
+    blemished=[]
+    gy, gx = np.indices((h, w))
     for gap in (0, 1, 2):
         size = 2*gap + 1
         bridged = edges if not gap else cv2.morphologyEx(
@@ -565,7 +585,8 @@ def _hardware_materials(image, face, gray=None, *, lighting_only=False):
                     and w*.4 < x+bw/2 < w*.6 and 2 < bh/bw < 9):
                 continue
             mask = np.zeros((h, w), np.uint8)
-            cv2.drawContours(mask, [hull], -1, 1, -1); mask = mask > 0
+            cv2.drawContours(mask, [hull], -1, 1, -1)
+            mask = mask > 0
             corner=max(2,int(bw*.15))
             corner_fills=[float(part.mean()) for part in (
                 mask[y:y+corner,x:x+corner],mask[y:y+corner,x+bw-corner:x+bw],
@@ -598,7 +619,8 @@ def _hardware_materials(image, face, gray=None, *, lighting_only=False):
                 # A rail/cap without independent source evidence remains a
                 # failure. Refine only the localization of a complete capsule.
                 if min(support)<.75:continue
-                (blemished if blemish_corner else refinements).append((mask,entry));continue
+                (blemished if blemish_corner else refinements).append((mask,entry))
+                continue
             if face == 'right' and entry['box'][1] > h * .48 and _is_truncated_dark_control(a, entry['box']):
                 continue
             candidates.append((mask,entry))
@@ -609,7 +631,9 @@ def _hardware_materials(image, face, gray=None, *, lighting_only=False):
         x,y,x1,y1=proof['box']
         refined=refine_capsule_boundary(distance,a[...,3],[x,y,x1-x,y1-y],mask,max(1.5,w*.015))
         if refined is None:continue
-        mask,new_proof=refined;proof=dict(proof,**new_proof);proof['pixels']=int(mask.sum())
+        mask,new_proof=refined
+        proof=dict(proof,**new_proof)
+        proof['pixels']=int(mask.sum())
         if face == 'right' and proof['box'][1] > h * .48 and _is_truncated_dark_control(a, proof['box']):
             continue
         candidates.append((mask,proof))

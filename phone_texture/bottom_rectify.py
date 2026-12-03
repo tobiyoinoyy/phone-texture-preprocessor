@@ -31,15 +31,21 @@ class Rejected(ValueError):
 
 def rounded_rect_outline(width, height, ratio, step=1.0):
     """Points and outward normals of a centred rounded rectangle, radius ratio*height/2."""
-    r=ratio*height/2;hw,hh=max(width/2-r,0),max(height/2-r,0)
-    points=[];normals=[]
+    r=ratio*height/2
+    hw,hh=max(width/2-r,0),max(height/2-r,0)
+    points=[]
+    normals=[]
     for x0,y0,x1,y1,nx,ny in [(-hw,-height/2,hw,-height/2,0,-1),(width/2,-hh,width/2,hh,1,0),
                               (hw,height/2,-hw,height/2,0,1),(-width/2,hh,-width/2,-hh,-1,0)]:
-        n=max(2,int(np.hypot(x1-x0,y1-y0)/step));u=np.linspace(0,1,n,endpoint=False)
-        points.append(np.c_[x0+u*(x1-x0),y0+u*(y1-y0)]);normals.append(np.tile([nx,ny],(n,1)))
-    n=max(4,int(2*np.pi*r/step));angle=np.linspace(0,2*np.pi,n,endpoint=False)
+        n=max(2,int(np.hypot(x1-x0,y1-y0)/step))
+        u=np.linspace(0,1,n,endpoint=False)
+        points.append(np.c_[x0+u*(x1-x0),y0+u*(y1-y0)])
+        normals.append(np.tile([nx,ny],(n,1)))
+    n=max(4,int(2*np.pi*r/step))
+    angle=np.linspace(0,2*np.pi,n,endpoint=False)
     c=np.c_[np.cos(angle),np.sin(angle)]
-    points.append(np.c_[np.where(c[:,0]>=0,hw,-hw),np.where(c[:,1]>=0,hh,-hh)]+r*c);normals.append(c)
+    points.append(np.c_[np.where(c[:,0]>=0,hw,-hw),np.where(c[:,1]>=0,hh,-hh)]+r*c)
+    normals.append(c)
     return np.vstack(points),np.vstack(normals).astype('float32')
 
 
@@ -52,15 +58,26 @@ def port_rounded_rect(gray, proposals, unit):
     dark-inside/bright-outside contours count. Paper covering the port itself
     shortens the visible outline; the hole-fit holdout then rejects it.
     """
-    seed=np.median(proposals,axis=0);cx0,cy0,_,_,bw,bh=seed;h,w=gray.shape
-    x0=int(max(0,cx0-bw));x1=int(min(w,cx0+bw));y0=int(max(0,cy0-1.2*bh));y1=int(min(h,cy0+1.2*bh))
+    seed=np.median(proposals,axis=0)
+    cx0,cy0,_,_,bw,bh=seed
+    h,w=gray.shape
+    x0=int(max(0,cx0-bw))
+    x1=int(min(w,cx0+bw))
+    y0=int(max(0,cy0-1.2*bh))
+    y1=int(min(h,cy0+1.2*bh))
     g=cv2.GaussianBlur(gray.astype('float32'),(0,0),.7*unit)
-    gx=cv2.Sobel(g,cv2.CV_32F,1,0,ksize=3)/8;gy=cv2.Sobel(g,cv2.CV_32F,0,1,ksize=3)/8
-    magnitude=np.hypot(gx,gy);cap=max(4.,float(np.percentile(magnitude[y0:y1,x0:x1],90)))
-    clip=np.minimum(1,cap/np.maximum(magnitude,1e-6))/cap;gx*=clip;gy*=clip
+    gx=cv2.Sobel(g,cv2.CV_32F,1,0,ksize=3)/8
+    gy=cv2.Sobel(g,cv2.CV_32F,0,1,ksize=3)/8
+    magnitude=np.hypot(gx,gy)
+    cap=max(4.,float(np.percentile(magnitude[y0:y1,x0:x1],90)))
+    clip=np.minimum(1,cap/np.maximum(magnitude,1e-6))/cap
+    gx*=clip
+    gy*=clip
     def score(cx,cy,width,height,ratio,parts=False):
-        points,normals=rounded_rect_outline(width,height,ratio);points=points+[cx,cy]
-        mx=points[:,0].astype('float32')[None];my=points[:,1].astype('float32')[None]
+        points,normals=rounded_rect_outline(width,height,ratio)
+        points=points+[cx,cy]
+        mx=points[:,0].astype('float32')[None]
+        my=points[:,1].astype('float32')[None]
         e=(cv2.remap(gx,mx,my,cv2.INTER_LINEAR).ravel()*normals[:,0]+
            cv2.remap(gy,mx,my,cv2.INTER_LINEAR).ravel()*normals[:,1])
         if not parts:return float(e.mean())
@@ -72,11 +89,15 @@ def port_rounded_rect(gray, proposals, unit):
         for width in np.arange(width_range[0]*bw,width_range[1]*bw,2*unit):
             for height in np.arange(.8*bh,1.8*bh,2*unit):
                 points,normals=rounded_rect_outline(width,height,ratio,.5)
-                tw=int(np.ceil(width))+5;th=int(np.ceil(height))+5
+                tw=int(np.ceil(width))+5
+                th=int(np.ceil(height))+5
                 if tw>=x1-x0 or th>=y1-y0:continue
-                tx=np.zeros((th,tw),'float32');ty=np.zeros((th,tw),'float32')
-                ix=np.round(points[:,0]+tw/2-.5).astype(int);iy=np.round(points[:,1]+th/2-.5).astype(int)
-                np.add.at(tx,(iy,ix),normals[:,0]/len(points));np.add.at(ty,(iy,ix),normals[:,1]/len(points))
+                tx=np.zeros((th,tw),'float32')
+                ty=np.zeros((th,tw),'float32')
+                ix=np.round(points[:,0]+tw/2-.5).astype(int)
+                iy=np.round(points[:,1]+th/2-.5).astype(int)
+                np.add.at(tx,(iy,ix),normals[:,0]/len(points))
+                np.add.at(ty,(iy,ix),normals[:,1]/len(points))
                 response=(cv2.matchTemplate(gx[y0:y1,x0:x1],tx,cv2.TM_CCORR)+
                           cv2.matchTemplate(gy[y0:y1,x0:x1],ty,cv2.TM_CCORR))
                 _,value,_,loc=cv2.minMaxLoc(response)
@@ -88,7 +109,8 @@ def port_rounded_rect(gray, proposals, unit):
         objective=lambda p:-score(*p[:4],float(np.clip(p[4],.6,1.)))+(0 if lo<=p[2]<=hi else 10)
         refined=minimize(objective,coarse[1]+[ratio],method='Nelder-Mead',
                          options=dict(xatol=.05,fatol=1e-4,maxiter=800))
-        x=refined.x;r=float(np.clip(x[4],.6,1.))
+        x=refined.x
+        r=float(np.clip(x[4],.6,1.))
         return dict(seed_ratio=ratio,width_range=list(width_range),ratio=r,center_x=float(x[0]),center_y=float(x[1]),
                     width=float(x[2]),height=float(x[3]),score=float(score(*x[:4],r)),
                     support=score(*x[:4],r,parts=True))
@@ -109,9 +131,15 @@ def port_rounded_rect(gray, proposals, unit):
     if best['score']<.5 or min(best['support'].values())<.25:
         raise Rejected('port_rounded_rect_unsupported',proof)
     spread=float(np.ptp([f['center_x'] for f in pool]))
-    left=best['center_x']-best['width']/2;right=best['center_x']+best['width']/2
-    refined=seed.copy();refined[0]=best['center_x'];refined[1]=best['center_y']
-    refined[2]=left;refined[3]=best['center_y']-best['height']/2;refined[4]=best['width'];refined[5]=best['height']
+    left=best['center_x']-best['width']/2
+    right=best['center_x']+best['width']/2
+    refined=seed.copy()
+    refined[0]=best['center_x']
+    refined[1]=best['center_y']
+    refined[2]=left
+    refined[3]=best['center_y']-best['height']/2
+    refined[4]=best['width']
+    refined[5]=best['height']
     return refined,spread,[[left,right]],proof
 
 
@@ -120,13 +148,15 @@ def hole_contrast_image(a, scale):
     gray=cv2.cvtColor(a[...,:3],cv2.COLOR_RGB2GRAY)
     # Paper and highlights well above the local metal are swapped for the local
     # background, so a sticker does not make the metal beside it read as dark.
-    size=int(round(51*scale))|1;background=cv2.medianBlur(gray,size)
+    size=int(round(51*scale))|1
+    background=cv2.medianBlur(gray,size)
     for _ in range(2):
         bright=gray.astype('int16')>background.astype('int16')+20
         background=cv2.medianBlur(np.where(bright,background,gray).astype('uint8'),size)
     background=background.astype('float32')
     residual=cv2.GaussianBlur(gray.astype('float32'),(0,0),scale)-background
-    values=residual[a[...,3]>=240];spread=1.4826*np.median(abs(values-np.median(values)))
+    values=residual[a[...,3]>=240]
+    spread=1.4826*np.median(abs(values-np.median(values)))
     return np.clip(160+25*residual/max(spread,1.),0,255).astype('uint8')
 
 
@@ -236,18 +266,25 @@ def measure(a, model, contrast='raw', *, rendered=False):
     """contrast='local' is the dark-colour fallback: holes are thresholded on
     metal-relative darkness with filled rings at 5-level steps, and the screw
     is confirmed separately (largest agreeing group) rather than per hole level."""
-    profile=PROFILES[model];h,w=a.shape[:2];scale=w/1030
+    profile=PROFILES[model]
+    h,w=a.shape[:2]
+    scale=w/1030
     gray=cv2.cvtColor(a[...,:3],cv2.COLOR_RGB2GRAY)
-    local=contrast=='local';step=5 if local else 10
+    local=contrast=='local'
+    step=5 if local else 10
     stable_screws = model == 'iphone17' or not local
     feature=hole_contrast_image(a,scale) if local else None
-    readings=[];failures=[];port_proposals=[]
+    readings=[]
+    failures=[]
+    port_proposals=[]
     for threshold in range(30,151,step):
         binary=((gray<threshold)&(a[...,3]>=240)).astype('uint8')
         _,_,stats,_=cv2.connectedComponentsWithStats(binary,8)
-        ports=[];circles=[]
+        ports=[]
+        circles=[]
         for box in stats[1:]:
-            x,y,bw,bh,area=[int(v) for v in box];cx,cy=x+(bw-1)/2,y+(bh-1)/2
+            x,y,bw,bh,area=[int(v) for v in box]
+            cx,cy=x+(bw-1)/2,y+(bh-1)/2
             if (.35*w<cx<.65*w and .08*w<bw<.18*w and .16*h<bh<.55*h
                     and 2<bw/bh<5 and .25*h<cy<.75*h):
                 ports.append([cx,cy,x,y,bw,bh])
@@ -255,7 +292,8 @@ def measure(a, model, contrast='raw', *, rendered=False):
             holes_binary=ndimage.binary_fill_holes((feature<threshold)&(a[...,3]>=240)).astype('uint8')
             _,_,stats,_=cv2.connectedComponentsWithStats(holes_binary,8)
         for box in stats[1:]:
-            x,y,bw,bh,area=[int(v) for v in box];cx,cy=x+(bw-1)/2,y+(bh-1)/2
+            x,y,bw,bh,area=[int(v) for v in box]
+            cx,cy=x+(bw-1)/2,y+(bh-1)/2
             if (.12*w<cx<.88*w and .25*h<cy<.75*h and
                     .010*w<bw<.033*w and .07*h<bh<.34*h and
                     .6<bw/bh<1.6 and area>30*scale**2):
@@ -267,7 +305,8 @@ def measure(a, model, contrast='raw', *, rendered=False):
         def runs(points,n):
             found=[]
             for i in range(len(points)-n+1):
-                q=np.asarray(points[i:i+n]);pitch=np.diff(q[:,0])
+                q=np.asarray(points[i:i+n])
+                pitch=np.diff(q[:,0])
                 if (np.std(pitch)<=1.5*scale and .018*w<pitch.mean()<.04*w
                         and np.ptp(q[:,1])<=3*scale):found.append(points[i:i+n])
             return found
@@ -281,7 +320,8 @@ def measure(a, model, contrast='raw', *, rendered=False):
             failures.append(dict(threshold=threshold,reason='hole_groups_ambiguous_or_missing',
                                  observed=[len(left_all),len(right_all)],layout_count=len(layouts)))
             continue
-        left,right=layouts[0];row_y=float(np.median(np.asarray(left+right)[:,1]))
+        left,right=layouts[0]
+        row_y=float(np.median(np.asarray(left+right)[:,1]))
         screws=sorted([p for p in circles if left[-1][0]<p[0]<right[0][0]
                        and .05*w<abs(p[0]-(left[-1][0]+right[0][0])/2)<.12*w
                        and abs(p[1]-row_y)<max(3*scale,.045*h)
@@ -302,7 +342,8 @@ def measure(a, model, contrast='raw', *, rendered=False):
         if len(run)>=3:stable.append(run)
     audit=dict(readings=readings,failures=failures,port_seed_proposals=port_proposals)
     if not stable:raise Rejected('independent_hole_consensus_failed',audit)
-    stable.sort(key=len,reverse=True);chosen=stable[0]
+    stable.sort(key=len,reverse=True)
+    chosen=stable[0]
     for run in stable[1:]:
         if run[0]['counts']!=chosen[0]['counts'] or np.max(abs(np.asarray(run[0]['holes'])[:,:2]-np.asarray(chosen[0]['holes'])[:,:2]))>2*scale:
             raise Rejected('competing_stable_hole_layouts',audit)
@@ -340,7 +381,8 @@ def measure(a, model, contrast='raw', *, rendered=False):
     for proposal in port_proposals:
         p=np.array(proposal['port'])
         def same_object(q):
-            q=np.asarray(q);ix=max(0,min(p[2]+p[4],q[2]+q[4])-max(p[2],q[2]))
+            q=np.asarray(q)
+            ix=max(0,min(p[2]+p[4],q[2]+q[4])-max(p[2],q[2]))
             iy=max(0,min(p[3]+p[5],q[3]+q[5])-max(p[3],q[3]))
             return ix>=.75*min(p[4],q[4]) and ix*iy>=.65*min(p[4]*p[5],q[4]*q[5])
         near=[c for c in clusters if same_object(np.median([q['port'] for q in c],axis=0))]
@@ -377,7 +419,8 @@ def measure(a, model, contrast='raw', *, rendered=False):
     line_error=float(abs(np.polyval(line,holes[:,0])-holes[:,1]).max())
     if line_error>1.5*scale or abs(np.degrees(np.arctan(line[0])))>.5:
         raise Rejected('hole_row_not_supported_by_horizontal_1d_model',dict(row_error=line_error,slope=float(line[0])))
-    nominal=np.array(profile['holes']);mirrored=chosen[0]['counts']==[5,3] if model=='iphone17' else False
+    nominal=np.array(profile['holes'])
+    mirrored=chosen[0]['counts']==[5,3] if model=='iphone17' else False
     if mirrored:nominal=np.sort(profile['width']-nominal)
     return dict(holes=holes,port=port,screws=screws,nominal=nominal,mirrored=mirrored,
                 feature_spread_px=spread,port_spread_px=port_spread,port_edge_tracks=port_tracks,
@@ -411,7 +454,9 @@ def smoothstep(x):
 
 
 def plan(a,model, *, allow_local_contrast=True):
-    h,w=a.shape[:2];unit=w/1030;profile=PROFILES[model]
+    h,w=a.shape[:2]
+    unit=w/1030
+    profile=PROFILES[model]
     try:m=measure(a,model)
     except Rejected as error:
         # Dark colours: holes barely darker than the metal, or a dark port that only
@@ -419,8 +464,10 @@ def plan(a,model, *, allow_local_contrast=True):
         if not allow_local_contrast or str(error) not in ('independent_hole_consensus_failed','port_seed_not_unique'):
             raise
         m=measure(a,model,'local')
-    x=m['nominal'];observed=m['holes'][:,0]
-    hold=[1,len(x)-2];train=[i for i in range(len(x)) if i not in hold]
+    x=m['nominal']
+    observed=m['holes'][:,0]
+    hold=[1,len(x)-2]
+    train=[i for i in range(len(x)) if i not in hold]
     cvfit=fit_points(x,observed,profile['width'],w,train)
     cv_errors=project(cvfit,x/profile['width']-.5)-observed
     params=fit_points(x,observed,profile['width'],w)
@@ -494,10 +541,12 @@ def plan(a,model, *, allow_local_contrast=True):
     raw_map=(project(params,(col-center_x)/target_scale+(center/profile['width']-.5))
              if preserve_scale else project(params,col/(w-1)-.5))
     mx=col+weight*(raw_map-col)
-    mx[:cap]=col[:cap];mx[-cap:]=col[-cap:]
+    mx[:cap]=col[:cap]
+    mx[-cap:]=col[-cap:]
     mapx=np.broadcast_to(mx.astype('float32'),(h,w)).copy()
     mapy=np.broadcast_to(np.arange(h,dtype='float32')[:,None],(h,w)).copy()
-    mapx[:,:cap]=col[:cap];mapx[:,-cap:]=col[-cap:]
+    mapx[:,:cap]=col[:cap]
+    mapx[:,-cap:]=col[-cap:]
     jac=np.gradient(mapx,axis=1)
     proof.update(native_endcaps_fixed_px=cap,sampling_derivative_range=[float(jac.min()),float(jac.max())],
         silhouette_policy='central silhouette follows same 1-D sampling, <=2 reference px boundary change',
@@ -518,7 +567,8 @@ def render(a,mapx,mapy,active):
     rgb=np.zeros_like(sampled[...,:3])
     np.divide(sampled[...,:3],sampled[...,3,None],out=rgb,where=sampled[...,3,None]>1e-6)
     mapped=np.clip(np.rint(np.dstack([rgb,sampled[...,3]])*255),0,255).astype('uint8')
-    out=a.copy();out[active]=mapped[active]
+    out=a.copy()
+    out[active]=mapped[active]
     return out
 
 
@@ -553,7 +603,8 @@ def rectify(a,model,*,allow_local_contrast=None):
         after=measure(out,model,before['hole_contrast'])
     cap=proof['native_endcaps_fixed_px']
     e=float(after['port'][0]-proof['nominal_port_target_x'])
-    boundaries=[];column_support=[]
+    boundaries=[]
+    column_support=[]
     for b in [a,out]:
         opaque=b[...,3]>=128
         column_support.append(opaque.any(axis=0))

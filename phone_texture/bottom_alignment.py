@@ -15,22 +15,26 @@ MODEL_KEYS={'iphone17':'iphone17','iphone17pro':'ip17pro','iphone17promax':'ip17
             'ip17pro':'ip17pro','ip17promax':'ip17promax'}
 
 def validate_transform(source,out,mapx,proof):
-    h,w=source.shape[:2];unit=w/1030
+    h,w=source.shape[:2]
+    unit=w/1030
     if out.shape!=source.shape or out.dtype!=np.uint8:raise Rejected('candidate_format_or_canvas_changed')
     if mapx.shape!=(h,w) or not np.isfinite(mapx).all():raise Rejected('nonfinite_or_invalid_mapping')
     if mapx.min()<0 or mapx.max()>w-1:raise Rejected('sampling_outside_visible_source')
     jac=np.gradient(mapx,axis=1)
     if jac.min()<.65 or jac.max()>1.4:raise Rejected('fold_or_excessive_local_stretch')
     if not np.allclose(mapx,mapx[0:1],rtol=0,atol=0):raise Rejected('unsupported_vertical_variation')
-    cap=max(12,int(.6*h));identity=np.arange(w,dtype='float32')
+    cap=max(12,int(.6*h))
+    identity=np.arange(w,dtype='float32')
     if not (np.array_equal(mapx[:,:cap],np.broadcast_to(identity[:cap],(h,cap))) and
             np.array_equal(mapx[:,-cap:],np.broadcast_to(identity[-cap:],(h,cap)))):
         raise Rejected('endcap_mapping_changed')
     if not np.array_equal(source[:,:cap],out[:,:cap]) or not np.array_equal(source[:,-cap:],out[:,-cap:]):
         raise Rejected('endcap_pixels_changed')
-    bounds=[];supports=[]
+    bounds=[]
+    supports=[]
     for image in [source,out]:
-        mask=image[...,3]>=128;supports.append(mask.any(axis=0))
+        mask=image[...,3]>=128
+        supports.append(mask.any(axis=0))
         bounds.append(np.stack([mask.argmax(axis=0),h-1-mask[::-1].argmax(axis=0)]))
     if not np.array_equal(*supports):raise Rejected('body_column_support_changed')
     movement=float(abs(bounds[1]-bounds[0])[:,supports[0]].max())
@@ -42,9 +46,12 @@ def validate_transform(source,out,mapx,proof):
         alpha_changed_pixels=int(np.count_nonzero(source[...,3]!=out[...,3])))
 
 def prepare(files,geometry,model,process,*,enabled=True):
-    process=Path(process);process.mkdir(parents=True,exist_ok=False)
-    selected=process/'selected';selected.mkdir()
-    before={f:digest(p) for f,p in files.items()};source=Path(files['bottom'])
+    process=Path(process)
+    process.mkdir(parents=True,exist_ok=False)
+    selected=process/'selected'
+    selected.mkdir()
+    before={f:digest(p) for f,p in files.items()}
+    source=Path(files['bottom'])
     with Image.open(source) as image:
         if image.mode!='RGBA' or image.format!='PNG':raise ValueError('Bottom geometry must be RGBA PNG')
         a=np.asarray(image).copy()
@@ -52,14 +59,16 @@ def prepare(files,geometry,model,process,*,enabled=True):
         model=model,source=str(source),source_sha256=before['bottom'],status='kept_source_with_notice',
         applied=False,blocks_generation=False,model_uv_verified=False,physical_accuracy_verified=False,
         manual_annotation_required=False,notices=[],metrics={},source_geometry_unmodified=True)
-    out=None;key=MODEL_KEYS.get(model)
+    out=None
+    key=MODEL_KEYS.get(model)
     if not enabled:
         report.update(status='disabled',notices=[])
     else:
         try:
             if not key:raise Rejected('unsupported_model_no_inferred_profile')
             out,proof,mx,active=rectify(a,key)
-            report['metrics']=proof;report['integrity']=validate_transform(a,out,mx,proof)
+            report['metrics']=proof
+            report['integrity']=validate_transform(a,out,mx,proof)
             if proof['action'].startswith('unchanged'):
                 report.update(status='unchanged',applied=False)
             else:
@@ -70,7 +79,8 @@ def prepare(files,geometry,model,process,*,enabled=True):
                 report['source_x_mapping']=dict(path=str(process/'source_x.npy'),sha256=digest(process/'source_x.npy'))
         except (Rejected,ValueError,RuntimeError,FloatingPointError) as error:
             out=None
-            reason=str(error);evidence=getattr(error,'evidence',{})
+            reason=str(error)
+            evidence=getattr(error,'evidence',{})
             report.update(status='kept_source_with_notice',applied=False,reason=reason,rejected_transform_evidence=evidence)
             report['notices'].append(dict(code='bottom_alignment_not_applied',severity='review',
                 message='底面未应用充电口校正；后续步骤继续尝试，请核对最终底面。',reason=reason))
@@ -87,10 +97,12 @@ def prepare(files,geometry,model,process,*,enabled=True):
     effective=copy.deepcopy(geometry)
     item=next(v for v in effective['images'] if v['face']=='bottom')
     if item['output_sha256']!=before['bottom']:raise ValueError('Geometry provenance mismatch before bottom alignment')
-    item['pre_bottom_alignment_sha256']=before['bottom'];item['output_sha256']=after['bottom']
+    item['pre_bottom_alignment_sha256']=before['bottom']
+    item['output_sha256']=after['bottom']
     item.setdefault('geometry',{})['optional_bottom_alignment']=dict(status=report['status'],
         source_sha256=before['bottom'],output_sha256=after['bottom'],record=str(process/'report.json'))
-    write(process/'report.json',report);write(process/'effective-geometry.json',effective)
+    write(process/'report.json',report)
+    write(process/'effective-geometry.json',effective)
     return {f:selected/(f+'.png') for f in files},effective,report
 
 
@@ -106,10 +118,12 @@ def retain_source_after_downstream_failure(files,geometry,original_files,origina
     attempt=copy.deepcopy(report)
     write(process/'attempt-report.json',attempt)
     write(process/'attempt-effective-geometry.json',geometry)
-    retained=process/'source-fallback-selected';retained.mkdir()
+    retained=process/'source-fallback-selected'
+    retained.mkdir()
     for face,path in files.items():
         source=original_files['bottom'] if face=='bottom' else path
-        target=retained/(face+'.png');shutil.copy2(source,target)
+        target=retained/(face+'.png')
+        shutil.copy2(source,target)
         if digest(target)!=digest(source):raise RuntimeError('Bottom fallback copy changed source')
         files[face]=target
     original=copy.deepcopy(next(x for x in original_geometry['images'] if x['face']=='bottom'))
@@ -135,7 +149,8 @@ def retain_source_after_downstream_failure(files,geometry,original_files,origina
         downstream_source_retry=True,downstream_source_retry_reason=str(error),
         notices=[dict(code='bottom_alignment_not_applied',severity='review',
             message='充电口校正候选未通过后续检查，已退回原底面重试调光；最终调光状态见逐面报告。',reason=str(error))])
-    write(process/'report.json',report);write(process/'effective-geometry.json',geometry)
+    write(process/'report.json',report)
+    write(process/'effective-geometry.json',geometry)
     return files['bottom']
 
 
@@ -170,16 +185,19 @@ def retain_source_after_quality_comparison(files,geometry,original_files,origina
     if (comparison['port']['source_sha256']!=report['selected_sha256'] or
             comparison['original']['source_sha256']!=report['source_sha256']):
         raise RuntimeError('Bottom quality comparison belongs to another source')
-    process=Path(process);attempt=copy.deepcopy(report)
+    process=Path(process)
+    attempt=copy.deepcopy(report)
     write(process/'quality-attempt-report.json',attempt)
     write(process/'quality-attempt-effective-geometry.json',geometry)
-    retained=process/'source-quality-selected';retained.mkdir()
+    retained=process/'source-quality-selected'
+    retained.mkdir()
     before={face:digest(path) for face,path in files.items()}
     original_before={face:digest(path) for face,path in original_files.items()}
     destinations={}
     for face,path in files.items():
         source=original_files['bottom'] if face=='bottom' else path
-        target=retained/(face+'.png');shutil.copy2(source,target)
+        target=retained/(face+'.png')
+        shutil.copy2(source,target)
         if digest(target)!=digest(source):raise RuntimeError('Bottom quality selection copy changed source')
         destinations[face]=target
     if ({face:digest(path) for face,path in files.items()}!=before or
@@ -193,7 +211,8 @@ def retain_source_after_quality_comparison(files,geometry,original_files,origina
     files.update(destinations)
     geometry['images']=[original if x['face']=='bottom' else x for x in geometry['images']]
     geometry_identity(geometry,files,original_geometry['images'][0].get('sku'))
-    report['attempted_metrics']=report.pop('metrics',{});report['metrics']={}
+    report['attempted_metrics']=report.pop('metrics',{})
+    report['metrics']={}
     report['attempted_integrity']=report.pop('integrity',{})
     if 'source_x_mapping' in report:report['attempted_source_x_mapping']=report.pop('source_x_mapping')
     report['integrity']=dict(fallback_byte_identical=True,alpha_changed_pixels=0,
@@ -208,5 +227,6 @@ def retain_source_after_quality_comparison(files,geometry,original_files,origina
         quality_comparison_sha256=digest(comparison_path),
         notices=[dict(code='bottom_original_selected_after_quality_comparison',severity='review',
             message='充电口候选保留效果预警；原底面调光通过本轮程序检查，已选原底面，最终效果待核对。')])
-    write(process/'report.json',report);write(process/'effective-geometry.json',geometry)
+    write(process/'report.json',report)
+    write(process/'effective-geometry.json',geometry)
     return files['bottom']

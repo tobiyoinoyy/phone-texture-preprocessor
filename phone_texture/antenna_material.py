@@ -28,7 +28,8 @@ def _color_continuation(rgb, alpha, basis, chosen):
     The same +/-3 search follows local measured contours, never a wider
     central extrapolation, and every added column must prove both edges.
     """
-    h,w=alpha.shape;gradient=np.gradient(rgb,axis=0)
+    h,w=alpha.shape
+    gradient=np.gradient(rgb,axis=0)
     additions=[]
     for step,columns in [(1,range(w//2,w)),(-1,range(w//2-1,-1,-1))]:
         for col in columns:
@@ -52,7 +53,8 @@ def _color_continuation(rgb, alpha, basis, chosen):
             refined=chosen[:,neighbours].copy()
             for k in range(2):
                 for n,other in enumerate(neighbours):
-                    row=int(round(chosen[k,other]));ys=np.arange(max(1,row-1),min(h-1,row+2))
+                    row=int(round(chosen[k,other]))
+                    ys=np.arange(max(1,row-1),min(h-1,row+2))
                     weights=np.maximum(0,gradient[ys,other]@direction*(1 if k==0 else -1))
                     if weights.sum()>0:refined[k,n]=np.average(ys,weights=weights)
             # The measured peak centroid prevents a rounded pixel maximum
@@ -73,7 +75,8 @@ def _color_continuation(rgb, alpha, basis, chosen):
                     score=min(g[0],-g[1])*np.exp(-sum((np.array([y0,y1])-local)**2)/8.)
                     candidates.append((score,y0,y1))
             if candidates:
-                _,y0,y1=max(candidates);chosen[:,col]=y0,y1
+                _,y0,y1=max(candidates)
+                chosen[:,col]=y0,y1
                 g=gradient[[y0,y1],col]@direction
                 material=_material_vectors(rgb,[y0,y1],col)
                 additions.append(dict(column=int(col),rows=[int(y0),int(y1)],reference_columns=neighbours,
@@ -90,11 +93,14 @@ def _refine_pair_phase(gradient, chosen, reliable, polarity):
     create support, bridge missing columns, change polarity or move a peak
     beyond half a pixel. RGB-only continuation keeps its original evidence.
     """
-    result=chosen.copy();refined=[];maximum=0.
+    result=chosen.copy()
+    refined=[]
+    maximum=0.
     for col in np.flatnonzero(reliable&(polarity!=0)):
         pair=[]
         for k in range(2):
-            y=int(chosen[k,col]);sign=np.sign(gradient[y,col])
+            y=int(chosen[k,col])
+            sign=np.sign(gradient[y,col])
             gm,g0,gp=gradient[y-1:y+2,col]*sign
             denominator=gm-2*g0+gp
             epsilon=32*np.finfo(float).eps*max(1.,abs(gm),abs(g0),abs(gp))
@@ -105,7 +111,8 @@ def _refine_pair_phase(gradient, chosen, reliable, polarity):
             # derivative; clamp only that rounding residue, never a new peak.
             pair.append(y+float(np.clip(offset,-.5,.5)))
         if len(pair)==2:
-            result[:,col]=pair;refined.append(int(col))
+            result[:,col]=pair
+            refined.append(int(col))
             maximum=max(maximum,float(np.max(np.abs(result[:,col]-chosen[:,col]))))
     return result,dict(method='bounded_supported_pair_peak_phase_v1',
                        columns=refined,maximum_shift_px=maximum)
@@ -116,7 +123,8 @@ def _fit_central_peaks(peaks, gradient, alpha, x, center, sign):
     fit=center&(alpha[peaks,x]>=240)&(gradient[peaks,x]*sign>.5)
     for _ in range(4):
         if fit.sum()<w*.45:raise ValueError('Insufficient central paired antenna support')
-        c=np.polyfit(x[fit]/w,peaks[fit],2);pred=np.polyval(c,x/w)
+        c=np.polyfit(x[fit]/w,peaks[fit],2)
+        pred=np.polyval(c,x/w)
         fit &= abs(peaks-pred)<=2
     if np.percentile(abs(peaks[fit]-pred[fit]),95)>1.5:
         raise ValueError('Unstable central antenna contour')
@@ -186,7 +194,8 @@ def _windowed_edge_guide(colors, alpha, x, center, pair, idx):
     # Each window locates a signed transition independently of its neighbours.
     row=int(round(pair[idx]))
     r=max(4,round((pair[1]-pair[0])*.45))
-    positions=[];xs=[]
+    positions=[]
+    xs=[]
     for cols in np.array_split(x[center],9):
         if len(cols)<3 or np.min(alpha[row-r:row+r+1,cols])<240:
             continue
@@ -199,14 +208,17 @@ def _windowed_edge_guide(colors, alpha, x, center, pair, idx):
         line=(profile-(inner+outer)/2)@(delta/norm)
         hits=np.flatnonzero((line[:-1]<=0)&(line[1:]>0))
         if len(hits)!=1:continue
-        k=hits[0];rise=line[k+1]-line[k]
+        k=hits[0]
+        rise=line[k+1]-line[k]
         if rise<.75:continue
         y=row-r+k-line[k]/rise
         if abs(y-row)<=r-2:
-            xs.append(cols.mean());positions.append(y)
+            xs.append(cols.mean())
+            positions.append(y)
     if len(xs)<6 or abs(np.median(positions)-row)>2.5:
         raise ValueError('Independent metal windows do not confirm the source boundary')
-    xs=np.asarray(xs);positions=np.asarray(positions)
+    xs=np.asarray(xs)
+    positions=np.asarray(positions)
     good=np.ones(len(xs),dtype=bool)
     while good.sum()>=7:
         alternatives=[]
@@ -230,7 +242,8 @@ def _windowed_edge_guide(colors, alpha, x, center, pair, idx):
         best=None
         for subset in combinations(range(len(xs)),size):
             idx=list(subset)
-            sx=xs[idx];sy=positions[idx]
+            sx=xs[idx]
+            sy=positions[idx]
             if np.ptp(sx)<.3*len(x) or np.ptp(sy)>2.5 or abs(float(np.median(sy))-row)>1.5:
                 continue
             errors=[]
@@ -286,7 +299,8 @@ def _rgb_half_pairs(colors, alpha, basis, chosen, center, central_sign):
         if min(map(len,metal))<2:
             continue
         plastic=np.median(inside,axis=0)
-        pair=[];axes=[]
+        pair=[]
+        axes=[]
         for k,(segment,target) in enumerate(zip(metal,expected)):
             outer=np.median(segment,axis=0)
             color=plastic-outer
@@ -344,24 +358,33 @@ def trace_boundaries(image, rows, bands=(0,1), *, _observer=None, recover_center
 
 
 def _trace(image, rows, bands, _observer, hold, recover_center, bounded_guide=False):
-    a=np.asarray(image.convert('RGBA'));h,w=a.shape[:2];x=np.arange(w)
+    a=np.asarray(image.convert('RGBA'))
+    h,w=a.shape[:2]
+    x=np.arange(w)
     rows=np.asarray(rows,float)
     if rows.shape!=(4,) or not np.isfinite(rows).all() or np.any(np.diff(rows)<=2):
         raise ValueError('Four distinct source antenna boundaries required')
     rgb_colors=gaussian_filter1d(a[...,:3].astype(float),1.,axis=0)
     colors=gaussian_filter1d(a[...,:3].astype(float).mean(axis=2),1.,axis=0)
-    gradient=np.gradient(colors,axis=0);center=(x>=int(w*.2))&(x<int(w*.8))
-    lines=[];proof=[]
+    gradient=np.gradient(colors,axis=0)
+    center=(x>=int(w*.2))&(x<int(w*.8))
+    lines=[]
+    proof=[]
     if not bands or len(set(bands))!=len(bands) or any(b not in (0,1) for b in bands):
         raise ValueError('Explicit antenna band selection required')
     for band in bands:
-        pair=rows[band*2:band*2+2];width=pair[1]-pair[0]
-        radius=max(7,int(np.ceil(width*.6)));basis=[];central_sign=[]
+        pair=rows[band*2:band*2+2]
+        width=pair[1]-pair[0]
+        radius=max(7,int(np.ceil(width*.6)))
+        basis=[]
+        central_sign=[]
         for row in pair:
-            lo=max(1,int(round(row))-radius);hi=min(h-1,int(round(row))+radius+1)
+            lo=max(1,int(round(row))-radius)
+            hi=min(h-1,int(round(row))+radius+1)
             sign=np.sign(np.median(gradient[int(round(row)),int(w*.4):int(w*.6)]))
             if sign==0:raise ValueError('Antenna central polarity is ambiguous')
-            central_sign.append(sign);peaks=lo+np.argmax(gradient[lo:hi]*sign,axis=0)
+            central_sign.append(sign)
+            peaks=lo+np.argmax(gradient[lo:hi]*sign,axis=0)
             try:
                 pred=_fit_central_peaks(peaks,gradient,a[...,3],x,center,sign)
             except ValueError:
@@ -391,7 +414,9 @@ def _trace(image, rows, bands, _observer, hold, recover_center, bounded_guide=Fa
             basis.append(pred)
         if central_sign[0]*central_sign[1]>=0:
             raise ValueError('Antenna requires opposing central material edges')
-        basis=np.asarray(basis);chosen=np.full((2,w),np.nan);polarity=np.zeros(w)
+        basis=np.asarray(basis)
+        chosen=np.full((2,w),np.nan)
+        polarity=np.zeros(w)
         for col in x:
             candidates=[]
             windows=[np.arange(max(1,int(np.floor(row))-3),min(h-1,int(np.ceil(row))+4)) for row in basis[:,col]]
@@ -406,18 +431,23 @@ def _trace(image, rows, bands, _observer, hold, recover_center, bounded_guide=Fa
                     inside=np.median(colors[y0+inset:y1-inset+1,col])
                     # Use the immediately adjacent material, not a wider
                     # window that can contain another reflection or scratch.
-                    above=np.median(colors[max(0,y0-2):y0,col]);below=np.median(colors[y1+1:min(h,y1+3),col])
+                    above=np.median(colors[max(0,y0-2):y0,col])
+                    below=np.median(colors[y1+1:min(h,y1+3),col])
                     if min(sign*(inside-above),-sign*(below-inside))<1:continue
                     score=min(abs(g0),abs(g1))*np.exp(-sum((np.array([y0,y1])-basis[:,col])**2)/8.)
                     candidates.append((min(abs(g0),abs(g1))>=.5,score,y0,y1,sign))
             if candidates:
-                _,_,y0,y1,sign=max(candidates);chosen[:,col]=y0,y1;polarity[col]=sign
+                _,_,y0,y1,sign=max(candidates)
+                chosen[:,col]=y0,y1
+                polarity[col]=sign
         color_evidence=_color_continuation(rgb_colors,a[...,3],basis,chosen)
         half_pairs=_rgb_half_pairs(rgb_colors,a[...,3],basis,chosen,center,central_sign) if recover_center else []
         if _observer is not None:
             # Diagnostic copies cannot alter the candidates or disable gates.
-            observed=chosen.copy();observed.setflags(write=False)
-            predicted=basis.copy();predicted.setflags(write=False)
+            observed=chosen.copy()
+            observed.setflags(write=False)
+            predicted=basis.copy()
+            predicted.setflags(write=False)
             _observer(band,observed,predicted)
         reliable=np.isfinite(chosen).all(axis=0)
         if reliable.sum()<w*.6:raise ValueError('Too few source-supported paired antenna columns')
@@ -440,16 +470,20 @@ def _trace(image, rows, bands, _observer, hold, recover_center, bounded_guide=Fa
         missing,count=label(~reliable&opaque)
         if any(np.sum(missing==i)>max(5,w*.12) for i in range(1,count+1)):
             raise ValueError('Unresolved opaque antenna span; no endpoint extrapolation')
-        shape_evidence=[];shape_warnings=[]
+        shape_evidence=[]
+        shape_warnings=[]
         z=np.linspace(-.5,1.5,41)
-        template=((z>0)&(z<1)).astype(float);template-=template.mean()
+        template=((z>0)&(z<1)).astype(float)
+        template-=template.mean()
         # Endpoint shape is judged on the 8 columns next to the shaded end cap
         # (from the first/last measured column inward), not on the extended
         # cap itself. Unmeasured opaque columns inside the window still count
         # against the strip, so endpoint noise cannot pass by being skipped.
         first,last=int(x[reliable].min()),int(x[reliable].max())
         for side,cols in [('left',x[first:first+8]),('right',x[max(0,last-7):last+1])]:
-            correlations=[];contrasts=[];strengths=[]
+            correlations=[]
+            contrasts=[]
+            strengths=[]
             for col in cols:
                 if not reliable[col]:
                     # Missing opaque columns are evidence against a coherent
@@ -457,7 +491,8 @@ def _trace(image, rows, bands, _observer, hold, recover_center, bounded_guide=Fa
                     # median upward and hides an interpolated opaque gap.
                     if opaque[col]:correlations.append(0.)
                     continue
-                lo,hi=chosen[:,col];ys=lo+z*(hi-lo)
+                lo,hi=chosen[:,col]
+                ys=lo+z*(hi-lo)
                 sample=np.array([np.interp(ys,np.arange(h),rgb_colors[:,col,k]) for k in range(3)]).T
                 outer=(z<-.15)|(z>1.15)
                 sample-=np.column_stack([np.polyval(np.polyfit(z[outer],sample[outer,k],1),z) for k in range(3)])
@@ -484,7 +519,8 @@ def _trace(image, rows, bands, _observer, hold, recover_center, bounded_guide=Fa
         if band==1:
             chosen,phase=_refine_pair_phase(gradient,chosen,reliable,polarity)
         for k in range(2):
-            curve=np.interp(x,x[reliable],chosen[k,reliable]);lines.append(gaussian_filter1d(curve,1.))
+            curve=np.interp(x,x[reliable],chosen[k,reliable])
+            lines.append(gaussian_filter1d(curve,1.))
         proof.append(dict(band=band,supported_columns=int(reliable.sum()),
             opposite_polarity_columns=x[polarity==-central_sign[0]].tolist(),
             support_columns=x[reliable].tolist(),central_polarities=central_sign,
