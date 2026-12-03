@@ -219,22 +219,20 @@ Reuses the reviewed pure v3 algorithms on the CURRENT source and locator.
 Only the source paper locator/proof and existing aluminum-bottom prior are
 inputs. The resulting evidence files belong to this execution and source hash.
 """
-    import importlib.util
     import numpy as np
     from PIL import Image
-    from phone_texture.bottom_paper_audit import _source_cross_edge
+    from . import source_contour_core as core
+    from .bottom_paper_audit import _source_cross_edge
     source, folder = Path(source), Path(folder)
     folder.mkdir(parents=True, exist_ok=False)
     source_start = sha(source)
-    core_path = Path(__file__).with_name('source_contour_core.py')
+    core_path = Path(core.__file__).resolve()
     core_start = sha(core_path)
     dependency_hashes = {str(Path(__file__).with_name(name).resolve()): sha(Path(__file__).with_name(name))
         for name in ('auto_material.py', 'bottom_paper_audit.py', 'bottom_paper_closure.py')}
     a = np.array(Image.open(source).convert('RGBA'))
     hint = np.asarray(hint, dtype=bool)
     if hint.shape != a.shape[:2]: fail('Current locator has another source canvas')
-    spec = importlib.util.spec_from_file_location('_source_contour_material_core', core_path)
-    core = importlib.util.module_from_spec(spec); spec.loader.exec_module(core)
     cross_edge_proposal = None
     cross_edge_implementation = None
     try:

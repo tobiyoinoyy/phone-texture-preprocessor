@@ -890,29 +890,10 @@ def propose_job(source,face,folder,companions=None,landmarks=None,protection_pol
         except ValueError:hint=np.zeros((h,w),bool)
         bottom_fit_exclusion=ndimage.binary_dilation(hint,iterations=4) if hint.any() else hint
         paper_proof['fit_exclusion_hint_pixels']=int(hint.sum())
-    elif protection_policy=='none':
-        label_fit,label_fit_proof=paper_mask(image,face,resolve_end=False)
-        if face=='bottom' and label_fit.any():
-            from .bottom_paper_closure import resolve_material_strip_end
-            label_hint=label_fit.copy()
-            try:
-                label_fit,label_fit_proof=resolve_material_strip_end(a,label_fit,label_fit_proof)
-                if label_fit_proof.get('material_boundary_resolution') == 'unresolved_no_source_cross_edge':
-                    # A returned unresolved hint must reach the independent
-                    # material proposal path; it is never an accepted domain.
-                    raise ValueError('Bottom paper material boundary unresolved: '+
-                        label_fit_proof.get('material_boundary_warning', 'unresolved source cross edge'))
-            except ValueError as original_error:
-                if not str(original_error).startswith('Bottom paper material boundary unresolved:'):
-                    raise
-                # A tight source crop may lack the old three-row metal window.
-                # Independently measure a closed paper boundary and frame on
-                # this source. Canny peer avoidance is not a material verdict.
-                from .source_material_bridge import resolve_current_source_material
-                label_fit,label_fit_proof=resolve_current_source_material(
-                    source,label_hint,label_fit_proof,folder/'source-contour-material',
-                    legacy_error=str(original_error))
-        paper=np.zeros((h,w),bool);paper_proof=dict(method='no_pixel_protection_zones',protected_pixels=0)
+    elif protection_policy == 'none':
+        label_fit, label_fit_proof = paper_mask(image, face, resolve_end=False)
+        paper = np.zeros((h, w), bool)
+        paper_proof = dict(method='no_pixel_protection_zones', protected_pixels=0)
     else:paper,paper_proof=paper_mask(image,face)
     if protection_policy!='none' and face in ('back','bottom') and not paper.any():
         raise ValueError('This QC studio profile requires a resolved printed paper label on back/bottom')
