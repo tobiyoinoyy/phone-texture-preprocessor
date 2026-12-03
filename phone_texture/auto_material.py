@@ -1026,6 +1026,7 @@ def propose_job(source,face,folder,companions=None,landmarks=None,protection_pol
         # samples; it is never an edit boundary and needs no closed contour.
         try:hint,_=paper_mask(image,face,resolve_end=False)
         except ValueError:hint=np.zeros((h,w),bool)
+        bottom_paper_hint=hint&visible
         bottom_fit_exclusion=ndimage.binary_dilation(hint,iterations=4) if hint.any() else hint
         paper_proof['fit_exclusion_hint_pixels']=int(hint.sum())
     elif protection_policy == 'none':
@@ -1258,19 +1259,44 @@ def propose_job(source,face,folder,companions=None,landmarks=None,protection_pol
             # Final gamut clipping can flatten bright texture on every frame
             # face. Propagate actual gamut caps through the correction field,
             # never smooth source RGB or let paper seed the metal correction.
-            domains[-1].update(gamut_continuity_step_L=(.2 if face in ('top','bottom') else .6),
-                              gamut_continuity_opaque_seeds=True)
+            from .runtime_config import get_active_config
+            lcfg = get_active_config()['lighting']
+            domains[-1].update(
+                gamut_continuity_step_L=(.2 if face in ('top','bottom') else .6),
+                gamut_continuity_opaque_seeds=True,
+                gamut_continuity_exclude_bright_chips=bool(lcfg['bright_chip_halo_guard_enabled']),
+                gamut_continuity_bright_chip_contrast_L=float(lcfg['bright_chip_contrast_L']),
+            )
             if face in ('top', 'bottom') and name == 'main_surface':
                 # Top/bottom rails use a gentle 0.2 L/px propagation step where
                 # a single 2-4 px white scuff/ding can otherwise stamp a 40 px
                 # dark diamond halo. Left/right already use follow_source_edges
                 # and require exact per-pixel antenna-bevel highlight continuity.
-                from .runtime_config import get_active_config
-                lcfg = get_active_config()['lighting']
                 domains[-1].update(
                     gamut_continuity_seed_quantile=float(lcfg['gamut_seed_quantile']),
                     gamut_continuity_seed_window=int(lcfg['gamut_seed_window']),
                 )
+            if (face == 'bottom' and protection_policy == 'none' and name == 'main_surface'
+                    and bool(lcfg['bright_chip_halo_guard_enabled']) and bottom_paper_hint.any()):
+                # Under protection_policy='none', the white bottom paper tail is
+                # lit in the same domain. When the sticker is sharply brighter
+                # than the surrounding metal (dark-anodized bodies), isolate
+                # gamut-cap propagation across the paper/metal interface so white
+                # paper keeps printed text crisp inside the sticker without
+                # bleeding a 0.2 L/px dark shadow into adjacent metal; skip on
+                # bright silver/orange frames where low-contrast hint edges do
+                # not form a sharp paper/metal contrast boundary.
+                from .lighting import engine as _lighting_engine
+                _src_L = _lighting_engine('aluminum').rgb_to_lab(a[..., :3])[..., 0]
+                _opaque_hint = bottom_paper_hint & (a[..., 3] >= 240)
+                _metal_ring = (ndimage.binary_dilation(bottom_paper_hint, iterations=8)
+                               & ~ndimage.binary_dilation(bottom_paper_hint, iterations=2)
+                               & (a[..., 3] >= 240))
+                if (_opaque_hint.any() and _metal_ring.any()
+                        and float(np.median(_src_L[_opaque_hint]) - np.median(_src_L[_metal_ring]))
+                        >= float(lcfg['bright_chip_contrast_L'])):
+                    domains[-1]['gamut_continuity_barrier_mask'] = save_mask(
+                        folder / 'bottom-gamut-barrier.png', bottom_paper_hint)
         if face=='back' and name in ('camera_surround','main_surface'):
             # Saturated source highlights can make the final per-pixel gamut
             # limiter discontinuous well away from a material-domain seam.
@@ -1282,6 +1308,8 @@ def propose_job(source,face,folder,companions=None,landmarks=None,protection_pol
                 gamut_continuity_step_L=REAR_GAMUT_CONTINUITY_STEP_L,
                 gamut_continuity_seed_quantile=float(lcfg['gamut_seed_quantile']),
                 gamut_continuity_seed_window=int(lcfg['gamut_seed_window']),
+                gamut_continuity_exclude_bright_chips=bool(lcfg['bright_chip_halo_guard_enabled']),
+                gamut_continuity_bright_chip_contrast_L=float(lcfg['bright_chip_contrast_L']),
             )
         if face=='back' and name=='main_surface' and mark.any():
             domains[-1].update(field='feature_excluded_gaussian',feature_mask=mark_path)
@@ -1328,8 +1356,15 @@ def propose_job(source,face,folder,companions=None,landmarks=None,protection_pol
             view['source_label_material_evidence']=label_fit_proof
             proof['released_label_hint_metal_pixels']=int((label_hint&~label_fit).sum())
     if face=='back':
-        view['correction_blends']=[dict(domains=['rear_perimeter','camera_surround','main_surface'],
-            boundary_domain='rear_perimeter',sigma=max(3.,w*.008))]
+        from .runtime_config import get_active_config
+        lcfg = get_active_config()['lighting']
+        view['correction_blends']=[dict(
+            domains=['rear_perimeter','camera_surround','main_surface'],
+            boundary_domain='rear_perimeter',
+            sigma=max(3.,w*.008),
+            bright_chip_halo_guard_enabled=bool(lcfg['bright_chip_halo_guard_enabled']),
+            bright_chip_contrast_L=float(lcfg['bright_chip_contrast_L']),
+        )]
     if face in ('left','right'):
         # Source photo edges contain mixed-material sensor pixels. Blend only
         # their additive fields, keeping both materials' independent targets
@@ -1487,12 +1522,20 @@ def lighting_scope(source,face,job,folder):
                 bounds_basis='Added lightness step across same-source-material pixels; real texture subtracted')
     if face == 'back' and view.get('correction_blends'):
         from .lighting import engine
+        from .runtime_config import get_active_config
+        lcfg = get_active_config()['lighting']
         alum = engine('aluminum')
         metal = domain_mask('rear_perimeter') & (a[..., 3] >= 240)
         peers = (domain_mask('camera_surround') | domain_mask('main_surface')) & (a[..., 3] >= 240)
         # Source-only exclusion of compact exposed-metal white chips/scuffs on dark
         # bodies so physically saturated defects do not block inner-boundary continuity.
-        src_chips = alum.isolated_bright_chips(alum.rgb_to_lab(a[..., :3])[..., 0], metal | peers)
+        if bool(lcfg['bright_chip_halo_guard_enabled']):
+            src_chips = alum.isolated_bright_chips(
+                alum.rgb_to_lab(a[..., :3])[..., 0], metal | peers,
+                contrast_L=float(lcfg['bright_chip_contrast_L']),
+            )
+        else:
+            src_chips = np.zeros((h, w), bool)
         metal_clean = metal & ~src_chips
         peers_clean = peers & ~src_chips
         edge_clean = metal_clean & ndimage.binary_dilation(peers_clean)

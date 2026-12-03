@@ -674,3 +674,135 @@ def test_isolated_bright_chips_does_not_flag_silver_or_smooth_orange_highlights(
     orange_L = np.full((100, 100), 65.0)
     orange_L[::2, 48:52] = 78.0
     assert int(eng.isolated_bright_chips(orange_L, union).sum()) == 0
+
+
+def test_continuous_gamut_limits_eliminates_top_diamond_halo_and_honors_toggle():
+    from phone_texture import lighting
+
+    eng = lighting.engine("aluminum")
+    h, w = 100, 220
+    # Dark-blue top rail (L ~ 24) lifted uniformly by +18 L, with a 6x6 exposed-metal chip (L ~ 98).
+    src_rgb = np.full((h, w, 3), [44, 54, 76], dtype=np.uint8)
+    src_rgb[47:53, 107:113] = [250, 252, 255]
+    src_lab = eng.rgb_to_lab(src_rgb)
+    desired = src_lab.copy()
+    desired[..., 0] += 18.0
+    safe, _ = eng.preserve_chroma_in_gamut(desired, src_lab)
+    mask = np.ones((h, w), bool)
+
+    # Without chip exclusion (legacy behavior), the 6x6 chip breaks 15% of a 9x9 window
+    # and stamps a large dark diamond crater around (50, 110).
+    out_legacy, proof_legacy = eng.continuous_gamut_limits(
+        desired, safe, src_lab, mask, max_step=0.2,
+        seed_quantile=15.0, seed_window=9, exclude_bright_chips=False,
+    )
+    assert proof_legacy["adjusted_pixels"] > 500
+    assert (out_legacy[40, 110, 0] - src_lab[40, 110, 0]) < 8.0
+
+    # With bright-chip exclusion enabled, surrounding dark metal retains its full +18 L lift!
+    out_guarded, proof_guarded = eng.continuous_gamut_limits(
+        desired, safe, src_lab, mask, max_step=0.2,
+        seed_quantile=15.0, seed_window=9, exclude_bright_chips=True, bright_chip_contrast_L=22.0,
+    )
+    assert proof_guarded["excluded_bright_chip_seeds"] >= 30
+    assert proof_guarded["adjusted_pixels"] == 0
+    assert abs((out_guarded[40, 110, 0] - src_lab[40, 110, 0]) - 18.0) < 0.5
+    # And the bright chip itself still obeys its exact in-gamut ceiling.
+    assert out_guarded[50, 110, 0] <= 100.0 + 1e-6
+
+
+def test_bottom_gamut_barrier_prevents_sticker_shadow_bleed_while_keeping_ink_crisp(tmp_path):
+    from phone_texture import lighting
+
+    eng = lighting.engine("aluminum")
+    h, w = 100, 320
+    # Dark-blue bottom frame with a white paper sticker column [120:180] containing black printed ink.
+    arr = np.full((h, w, 4), [42, 52, 74, 255], dtype=np.uint8)
+    # Brighter edge strip so the Gaussian fit wants to lift the shadowed center metal by ~+16 L.
+    arr[:, :40, :3] = [78, 92, 122]
+    arr[:, -40:, :3] = [78, 92, 122]
+    arr[:, 120:180, :3] = [242, 244, 248]  # White paper sticker (L ~ 96)
+    arr[20:80:8, 130:170, :3] = [25, 25, 25]  # Crisp black printed ink strokes on sticker
+
+    src_p = tmp_path / "bottom.png"
+    Image.fromarray(arr).save(src_p)
+    full_m = tmp_path / "full.png"
+    Image.fromarray(np.full((h, w), 255, dtype=np.uint8)).save(full_m)
+    fit_arr = np.full((h, w), 255, dtype=np.uint8)
+    fit_arr[:, 116:184] = 0
+    fit_m = tmp_path / "fit.png"
+    Image.fromarray(fit_arr).save(fit_m)
+    barrier_arr = np.zeros((h, w), dtype=np.uint8)
+    barrier_arr[:, 120:180] = 255
+    barrier_m = tmp_path / "barrier.png"
+    Image.fromarray(barrier_arr).save(barrier_m)
+
+    def _run_case(with_barrier):
+        dom = dict(
+            name="main_surface", mask=str(full_m), fit_mask=str(fit_m),
+            reference_boxes=[[5, 20, 35, 80]], sigma=[6.0, 24.0],
+            strength=[0.98, 0.0, 0.0], max_lab_shift=[35, 0, 0], feather=0,
+            gamut_continuity_step_L=0.2, gamut_continuity_opaque_seeds=True,
+            gamut_continuity_seed_quantile=15.0, gamut_continuity_seed_window=9,
+            gamut_continuity_exclude_bright_chips=True,
+        )
+        if with_barrier:
+            dom["gamut_continuity_barrier_mask"] = str(barrier_m)
+        out_dir = tmp_path / ("out_barrier" if with_barrier else "out_plain")
+        rec_dir = tmp_path / ("rec_barrier" if with_barrier else "rec_plain")
+        job = dict(
+            color_mode="source_lightness",
+            output_dir=str(out_dir),
+            records_dir=str(rec_dir),
+            views=[dict(name="bottom", source=str(src_p), source_sha256=eng.digest(src_p),
+                        reference_boxes=[[5, 20, 35, 80]],
+                        protection_policy="none", domains=[dom])],
+        )
+        jp = tmp_path / ("job_barrier.json" if with_barrier else "job_plain.json")
+        jp.write_text(json.dumps(job))
+        rep = eng.run(jp)
+        out_rgb = np.array(Image.open(out_dir / "bottom.png").convert("RGBA"))[..., :3]
+        return rep["views"]["bottom"]["gamut_continuity"][0], eng.rgb_to_lab(out_rgb)[..., 0]
+
+    src_L = eng.rgb_to_lab(arr[..., :3])[..., 0]
+    gc_plain, L_plain = _run_case(with_barrier=False)
+    gc_bar, L_bar = _run_case(with_barrier=True)
+
+    # Without barrier, white paper bleeds a wide dark shadow into adjacent dark-blue metal (x=195).
+    assert gc_plain["adjusted_pixels"] > 3000
+    assert (L_plain[50, 195] - src_L[50, 195]) < (L_plain[50, 240] - src_L[50, 240]) - 6.0
+
+    # With barrier: ZERO bleed into adjacent metal (x=195 matches x=240), AND black ink
+    # inside the sticker (y=20, x=150) stays dark and crisp!
+    assert gc_bar["barrier_split"] is True
+    assert gc_bar["adjusted_pixels"] == 0
+    assert gc_bar["barrier_adjusted_pixels"] > 200
+    assert abs((L_bar[50, 195] - src_L[50, 195]) - (L_bar[50, 240] - src_L[50, 240])) < 1.0
+    assert (L_bar[20, 150] - src_L[20, 150]) < 3.0
+
+
+def test_blend_correction_boundary_respects_guard_toggle_and_contrast_threshold():
+    from phone_texture import lighting
+
+    eng = lighting.engine("aluminum")
+    h, w = 100, 140
+    source_rgb = np.full((h, w, 3), [42, 48, 66], dtype=np.uint8)
+    source_rgb[58:62, 64:76] = [250, 252, 255]  # Compact white chip on seam y=60
+    source_lab = eng.rgb_to_lab(source_rgb)
+    masks = {
+        "rear_perimeter": np.zeros((h, w), bool),
+        "main_surface": np.zeros((h, w), bool),
+    }
+    masks["rear_perimeter"][60:, :] = True
+    masks["main_surface"][:60, :] = True
+    shift = np.zeros((h, w, 3), dtype=float)
+    shift[masks["rear_perimeter"], 0] = 24.0
+    shift[masks["main_surface"], 0] = 14.0
+
+    cfg_off = dict(domains=["rear_perimeter", "main_surface"], boundary_domain="rear_perimeter",
+                   sigma=8.0, bright_chip_halo_guard_enabled=False)
+    blended_off, proof_off = eng.blend_correction_boundary(shift, masks, cfg_off, source_lab)
+    assert proof_off["excluded_bright_chip_seeds"] == 0
+    # Legacy dark halo reappears when guard is explicitly turned off.
+    assert blended_off[54, 70, 0] < blended_off[54, 15, 0] - 5.0
+

@@ -88,6 +88,8 @@ def default_config() -> dict[str, Any]:
             'warm_metal_mottle_filter_enabled': True,
             'gamut_seed_quantile': 15.0,
             'gamut_seed_window': 9,
+            'bright_chip_halo_guard_enabled': True,
+            'bright_chip_contrast_L': 22.0,
         },
         'structure': {
             'rigid_middle_shift_enabled': True,
@@ -317,6 +319,8 @@ def validate_config(raw: dict[str, Any] | None) -> dict[str, Any]:
             if win % 2 != 1:
                 raise ValueError(f'lighting.gamut_seed_window must be an odd integer in [3, 19], got {win!r}')
             lt['gamut_seed_window'] = win
+        if 'bright_chip_contrast_L' in sec:
+            lt['bright_chip_contrast_L'] = _require_float('lighting', 'bright_chip_contrast_L', sec['bright_chip_contrast_L'], 10.0, 45.0)
         for bk in (
             'high_key_neutral_darken_enabled',
             'clipped_highlight_chroma_enabled',
@@ -327,6 +331,7 @@ def validate_config(raw: dict[str, Any] | None) -> dict[str, Any]:
             'flash_lip_enabled',
             'rear_rim_spots_enabled',
             'warm_metal_mottle_filter_enabled',
+            'bright_chip_halo_guard_enabled',
         ):
             if bk in sec:
                 lt[bk] = _require_bool('lighting', bk, sec[bk])
@@ -550,6 +555,8 @@ def build_json_schema() -> dict[str, Any]:
                     'warm_metal_mottle_filter_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable medium-scale dark mottle & fine grain smoothing on warm saturated rear plateaus.'},
                     'gamut_seed_quantile': {'type': 'number', 'minimum': 1.0, 'maximum': 40.0, 'default': 15.0, 'description': 'Robust local percentile for gamut-cap continuity propagation (suppresses grain/scuff dark halos).'},
                     'gamut_seed_window': {'type': 'integer', 'minimum': 3, 'maximum': 19, 'default': 9, 'description': 'Odd square window size (px) for robust gamut-cap seed quantile filtering.'},
+                    'bright_chip_halo_guard_enabled': {'type': 'boolean', 'default': True, 'description': 'Exclude isolated high-contrast bright exposed-metal chips/scuffs (and bottom paper tail) from seeding gamut-continuity dark halos.'},
+                    'bright_chip_contrast_L': {'type': 'number', 'minimum': 10.0, 'maximum': 45.0, 'default': 22.0, 'description': 'Minimum L* contrast above local metal median for isolated bright-chip halo exclusion.'},
                 },
             },
             'structure': {

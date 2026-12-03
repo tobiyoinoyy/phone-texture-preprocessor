@@ -309,6 +309,18 @@
           "maximum": 19,
           "default": 9,
           "description": "Odd square window size (px) for robust gamut-cap seed quantile filtering."
+        },
+        "bright_chip_halo_guard_enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Exclude isolated high-contrast bright exposed-metal chips/scuffs (and bottom paper tail) from seeding gamut-continuity dark halos."
+        },
+        "bright_chip_contrast_L": {
+          "type": "number",
+          "minimum": 10.0,
+          "maximum": 45.0,
+          "default": 22.0,
+          "description": "Minimum L* contrast above local metal median for isolated bright-chip halo exclusion."
         }
       }
     },

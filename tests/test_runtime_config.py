@@ -378,3 +378,50 @@ def test_historical_9_items_validation_and_live_wiring(tmp_path, monkeypatch):
         frame_end_color.correct(strip, np.ones((60, 400), dtype=bool))
     assert seen_hue and all(v == pytest.approx(11.5) for v in seen_hue)
 
+
+def test_bright_chip_halo_guard_config_validation_and_propagation(tmp_path):
+    from phone_texture import auto_material
+
+    # Strict validation bounds
+    with pytest.raises(ValueError, match='bright_chip_halo_guard_enabled'):
+        rc.validate_config({'lighting': {'bright_chip_halo_guard_enabled': 'yes'}})
+    with pytest.raises(ValueError, match='bright_chip_contrast_L'):
+        rc.validate_config({'lighting': {'bright_chip_contrast_L': 5.0}})
+    with pytest.raises(ValueError, match='bright_chip_contrast_L'):
+        rc.validate_config({'lighting': {'bright_chip_contrast_L': 60.0}})
+
+    cfg = rc.validate_config({'lighting': {
+        'bright_chip_halo_guard_enabled': False,
+        'bright_chip_contrast_L': 30.0,
+    }})
+    diff = rc.diff_from_defaults(cfg)
+    assert diff == {'lighting': {
+        'bright_chip_halo_guard_enabled': False,
+        'bright_chip_contrast_L': 30.0,
+    }}
+
+    # Schema file on disk stays synced with build_json_schema()
+    schema_path = Path(rc.__file__).with_name('config_schema.json')
+    disk_schema = json.loads(schema_path.read_text(encoding='utf-8'))
+    assert disk_schema == rc.build_json_schema()
+    lprops = disk_schema['properties']['lighting']['properties']
+    assert 'bright_chip_halo_guard_enabled' in lprops
+    assert 'bright_chip_contrast_L' in lprops
+
+    # Live wiring into auto_material.propose_job (top frame domain)
+    top_img = np.full((80, 500, 4), [45, 58, 82, 255], dtype=np.uint8)
+    top_p = tmp_path / 'top_chip_cfg.png'
+    Image.fromarray(top_img).save(top_p)
+    with rc.use_config({'lighting': {'bright_chip_halo_guard_enabled': False, 'bright_chip_contrast_L': 28.5}}):
+        job_off, _, _, _ = auto_material.propose_job(top_p, 'top', tmp_path / 'mat_off')
+    dom_off = next(d for d in job_off['views'][0]['domains'] if d['name'] == 'main_surface')
+    assert dom_off['gamut_continuity_exclude_bright_chips'] is False
+    assert dom_off['gamut_continuity_bright_chip_contrast_L'] == pytest.approx(28.5)
+
+    with rc.use_config({'lighting': {'bright_chip_halo_guard_enabled': True, 'bright_chip_contrast_L': 24.0}}):
+        job_on, _, _, _ = auto_material.propose_job(top_p, 'top', tmp_path / 'mat_on')
+    dom_on = next(d for d in job_on['views'][0]['domains'] if d['name'] == 'main_surface')
+    assert dom_on['gamut_continuity_exclude_bright_chips'] is True
+    assert dom_on['gamut_continuity_bright_chip_contrast_L'] == pytest.approx(24.0)
+
+

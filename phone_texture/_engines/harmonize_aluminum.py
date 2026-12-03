@@ -435,7 +435,8 @@ def _min_plus_sweep(cap, mask, step, *, eight_connected=False, edge_costs=None):
 def continuous_gamut_limits(desired, safe, source, mask, max_step, seed_mask=None,
                             follow_field=False, follow_source_edges=False,
                             source_edge_weight=None, seed_quantile=None,
-                            seed_window=0):
+                            seed_window=0, exclude_bright_chips=False,
+                            bright_chip_contrast_L=22.0):
     """Propagate actual gamut caps through one material's correction field.
 
     Only reduce L displacement toward the source. Source texture/chroma are
@@ -479,6 +480,11 @@ def continuous_gamut_limits(desired, safe, source, mask, max_step, seed_mask=Non
         if seed_mask.shape != mask.shape:
             raise ValueError('Gamut seed mask dimensions differ from source')
         limited &= seed_mask
+    excluded_chips = 0
+    if exclude_bright_chips and limited.any():
+        chips = isolated_bright_chips(source[..., 0], mask, contrast_L=float(bright_chip_contrast_L))
+        excluded_chips = int((limited & chips).sum())
+        limited &= ~chips
     result = safe.copy()
     changed = np.zeros(mask.shape, bool)
     edge_costs = None
@@ -518,6 +524,7 @@ def continuous_gamut_limits(desired, safe, source, mask, max_step, seed_mask=Non
         changed |= affected
     return result, dict(max_step_L=max_step, gamut_seed_pixels=int(limited.sum()),
                         adjusted_pixels=int(changed.sum()),
+                        excluded_bright_chip_seeds=excluded_chips,
                         method=('robust_quantile_gamut_cap_propagation' if seed_quantile is not None
                                 else 'same_material_gamut_cap_propagation'),
                         seed_quantile=seed_quantile,
@@ -919,7 +926,11 @@ def blend_correction_boundary(shift, masks, config, source_lab=None):
         safe,_=preserve_chroma_in_gamut(source_lab[union]+result[union],source_lab[union])
         safe_shift=result.copy();safe_shift[union,0]=safe[:,0]-source_lab[union,0]
         limited=union&(np.abs(safe_shift[...,0])<np.abs(result[...,0])-1e-6)
-        ignore_seeds=limited&isolated_bright_chips(source_lab[...,0],union)
+        if config.get('bright_chip_halo_guard_enabled', True):
+            chip_contrast=float(config.get('bright_chip_contrast_L', 22.0))
+            ignore_seeds=limited&isolated_bright_chips(source_lab[...,0],union,contrast_L=chip_contrast)
+        else:
+            ignore_seeds=np.zeros(union.shape,bool)
         excluded_chips=int(ignore_seeds.sum())
         bounded=safe_shift[...,0].copy()
         for sign in (1.,-1.):
@@ -1126,6 +1137,11 @@ def process_view(item, target, defaults):
                 seed_mask = None
                 if domain.get('gamut_continuity_opaque_seeds', False):
                     seed_mask = src[..., 3] >= 240
+                barrier = None
+                if domain.get('gamut_continuity_barrier_mask'):
+                    barrier = np.array(Image.open(domain['gamut_continuity_barrier_mask']).convert('L')) > 0
+                    if barrier.shape != (h, w):
+                        raise ValueError('Gamut barrier mask dimensions differ from source')
                 edge_weight = None
                 if domain.get('gamut_continuity_source_edge_guard'):
                     from scipy.ndimage import distance_transform_edt
@@ -1148,12 +1164,39 @@ def process_view(item, target, defaults):
                         edge_weight *= 0
                     else:
                         edge_weight *= np.clip(2*(desired[...,0]-lab[...,0])/budget-1, 0, 1)
-                out_lab, proof = continuous_gamut_limits(desired, out_lab, lab,
-                    domain_masks[name], domain['gamut_continuity_step_L'], seed_mask,
-                    domain.get('gamut_continuity_follow_field', False),
-                    domain.get('gamut_continuity_follow_source_edges', False), edge_weight,
-                    seed_quantile=domain.get('gamut_continuity_seed_quantile'),
-                    seed_window=domain.get('gamut_continuity_seed_window', 0))
+                dom_mask = domain_masks[name]
+                if barrier is not None and np.any(dom_mask & barrier) and np.any(dom_mask & ~barrier):
+                    # Keep different materials in a shared domain (e.g. a bottom
+                    # paper label tail lit with the frame) from propagating gamut
+                    # caps across their interface, while preserving cap continuity
+                    # inside each side (so printed ink on white paper stays dark).
+                    out_lab, proof = continuous_gamut_limits(desired, out_lab, lab,
+                        dom_mask & ~barrier, domain['gamut_continuity_step_L'], seed_mask,
+                        domain.get('gamut_continuity_follow_field', False),
+                        domain.get('gamut_continuity_follow_source_edges', False), edge_weight,
+                        seed_quantile=domain.get('gamut_continuity_seed_quantile'),
+                        seed_window=domain.get('gamut_continuity_seed_window', 0),
+                        exclude_bright_chips=bool(domain.get('gamut_continuity_exclude_bright_chips', False)),
+                        bright_chip_contrast_L=float(domain.get('gamut_continuity_bright_chip_contrast_L', 22.0)))
+                    out_lab, barrier_proof = continuous_gamut_limits(desired, out_lab, lab,
+                        dom_mask & barrier, domain['gamut_continuity_step_L'], seed_mask,
+                        domain.get('gamut_continuity_follow_field', False),
+                        domain.get('gamut_continuity_follow_source_edges', False), edge_weight,
+                        seed_quantile=domain.get('gamut_continuity_seed_quantile'),
+                        seed_window=domain.get('gamut_continuity_seed_window', 0),
+                        exclude_bright_chips=False)
+                    proof['barrier_split'] = True
+                    proof['barrier_seed_pixels'] = barrier_proof['gamut_seed_pixels']
+                    proof['barrier_adjusted_pixels'] = barrier_proof['adjusted_pixels']
+                else:
+                    out_lab, proof = continuous_gamut_limits(desired, out_lab, lab,
+                        dom_mask, domain['gamut_continuity_step_L'], seed_mask,
+                        domain.get('gamut_continuity_follow_field', False),
+                        domain.get('gamut_continuity_follow_source_edges', False), edge_weight,
+                        seed_quantile=domain.get('gamut_continuity_seed_quantile'),
+                        seed_window=domain.get('gamut_continuity_seed_window', 0),
+                        exclude_bright_chips=bool(domain.get('gamut_continuity_exclude_bright_chips', False)),
+                        bright_chip_contrast_L=float(domain.get('gamut_continuity_bright_chip_contrast_L', 22.0)))
                 proof['opaque_seeds_only'] = seed_mask is not None
                 gamut_continuity.append(dict(name=name, **proof))
         if audit_rail:
