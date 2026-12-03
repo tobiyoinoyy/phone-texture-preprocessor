@@ -850,13 +850,38 @@ def contour_depth_reference(lab, fit, alpha):
     return np.interp(depth,np.arange(len(profile)),profile),dict(depths=positions,source_L60=values)
 
 
+def isolated_bright_chips(src_L, union, *, window=17, min_L=55.0, contrast_L=22.0, max_frac=0.35):
+    """Identify isolated high-contrast bright chips/scuffs strictly from source lightness.
+
+    Requires the pixel itself to be bright (`src_L >= min_L`), stand sharply above its
+    local metal median (`src_L - local_med > contrast_L`), and belong to a minority
+    bright-pixel population (`frac(src_L >= min_L) < max_frac`) so broad silver/orange
+    surfaces and smooth highlights are never excluded.
+    """
+    from scipy.ndimage import distance_transform_edt, median_filter, uniform_filter
+    bright = union & (src_L >= min_L)
+    if not bright.any() or not union.any():
+        return np.zeros(union.shape, bool)
+    _, idx = distance_transform_edt(~union, return_indices=True)
+    filled = src_L[idx[0], idx[1]]
+    h, w = src_L.shape
+    if h >= 34 and w >= 34:
+        med_small = median_filter(filled[::2, ::2], size=9, mode='nearest')
+        local_med = np.repeat(np.repeat(med_small, 2, axis=0), 2, axis=1)[:h, :w]
+    else:
+        local_med = median_filter(filled, size=min(window, max(3, min(h, w) | 1)), mode='nearest')
+    tot_cnt = np.maximum(uniform_filter(union.astype(float), size=window, mode='nearest'), 1e-6)
+    bright_frac = uniform_filter(bright.astype(float), size=window, mode='nearest') / tot_cnt
+    return bright & (bright_frac < max_frac) & ((src_L - local_med) > contrast_L)
+
+
 def blend_correction_boundary(shift, masks, config, source_lab=None):
     """Join additive fields at an internal seam or source material transition.
 
     Smooth only additive corrections, never RGB/texture. Outer alpha edges,
     paper, glass and other unlisted materials do not become transition targets.
     """
-    from scipy.ndimage import binary_dilation, distance_transform_edt, gaussian_filter, minimum_filter
+    from scipy.ndimage import binary_dilation, distance_transform_edt, gaussian_filter
     names=config['domains'];anchor=config['boundary_domain'];sigma=float(config['sigma'])
     kind=config.get('kind','same_material')
     if kind not in ('same_material','source_material_transition'):
@@ -883,28 +908,35 @@ def blend_correction_boundary(shift, masks, config, source_lab=None):
             smooth[...,c]=gaussian_filter(shift[...,c]*union,sigma)/denom
     result=shift+(smooth-shift)*weight[...,None]
     gamut_adjusted=0
+    excluded_chips=0
     if source_lab is not None and kind=='same_material':
         # Per-pixel gamut clipping can turn a smooth field into speckled steps
         # near saturated highlights. Propagate conservative L limits through
         # this same-metal field, not through source pixels or their texture.
+        # Isolated high-contrast exposed-metal chips/scuffs on dark bodies keep
+        # their own exact in-gamut bound without seeding a wide dark halo.
         visible=weight>0
         safe,_=preserve_chroma_in_gamut(source_lab[union]+result[union],source_lab[union])
         safe_shift=result.copy();safe_shift[union,0]=safe[:,0]-source_lab[union,0]
+        limited=union&(np.abs(safe_shift[...,0])<np.abs(result[...,0])-1e-6)
+        ignore_seeds=limited&isolated_bright_chips(source_lab[...,0],union)
+        excluded_chips=int(ignore_seeds.sum())
         bounded=safe_shift[...,0].copy()
         for sign in (1.,-1.):
             magnitude=np.maximum(0,sign*safe_shift[...,0])
-            cap=np.where(union,magnitude,np.inf)
+            cap=np.where(union&~ignore_seeds,magnitude,np.inf)
             # A min-plus envelope only reduces correction magnitude and is
             # at most 0.6 L/pixel in either axis; it never invents RGB detail.
             cap=_min_plus_sweep(cap,union,.6,eight_connected=True)
-            same_sign=visible&(sign*safe_shift[...,0]>0)
-            bounded[same_sign]=sign*cap[same_sign]
+            same_sign=visible&(sign*safe_shift[...,0]>0)&~ignore_seeds
+            bounded[same_sign]=sign*np.minimum(magnitude[same_sign],cap[same_sign])
         continuous=safe_shift[...,0]+(bounded-safe_shift[...,0])*weight
         gamut_adjusted=int(np.count_nonzero(visible&(np.abs(continuous-result[...,0])>1e-6)))
         result[visible,0]=continuous[visible]
     return result,dict(domains=names,boundary_domain=anchor,sigma=sigma,
                        transition_pixels=int(np.count_nonzero(weight)),
                        gamut_continuity_pixels=gamut_adjusted,
+                       excluded_bright_chip_seeds=excluded_chips,
                        method=('same_material_additive_field_only' if kind=='same_material'
                                else 'source_material_transition_additive_field_only'))
 

@@ -625,3 +625,52 @@ def test_alg02_antenna_rows_prefers_clean_recovered_dominant_over_wide_lower_can
     rows, _, _ = auto_structure.antenna_rows(Image.fromarray(a), [48, 72], require_full_span=True)
     assert abs(rows[0] - 168) <= 2 and abs(rows[1] - 188) <= 2
     assert abs(rows[2] - 1925) <= 2 and abs(rows[3] - 1945) <= 2
+
+
+def test_blend_correction_boundary_no_dark_halo_around_bright_edge_chip():
+    from phone_texture import lighting
+
+    eng = lighting.engine("aluminum")
+    h, w = 120, 160
+    # Dark-blue aluminum body (L ~ 22) across a rear_perimeter / main_surface seam at y=80.
+    source_rgb = np.full((h, w, 3), [42, 48, 66], dtype=np.uint8)
+    # Place a compact exposed-metal white scuff (4x12 px, L ~ 98) right on the seam.
+    source_rgb[78:82, 74:86] = [250, 252, 255]
+    source_lab = eng.rgb_to_lab(source_rgb)
+    masks = {
+        "rear_perimeter": np.zeros((h, w), bool),
+        "main_surface": np.zeros((h, w), bool),
+    }
+    masks["rear_perimeter"][80:, :] = True
+    masks["main_surface"][:80, :] = True
+    shift = np.zeros((h, w, 3), dtype=float)
+    shift[masks["rear_perimeter"], 0] = 24.0
+    shift[masks["main_surface"], 0] = 14.0
+    cfg = dict(domains=["rear_perimeter", "main_surface"], boundary_domain="rear_perimeter", sigma=8.0)
+
+    blended, proof = eng.blend_correction_boundary(shift, masks, cfg, source_lab)
+    assert proof["excluded_bright_chip_seeds"] >= 40
+    # Surrounding dark-blue metal 5px above/below the white chip must retain its
+    # full smooth lift (matching clean columns far from the chip within < 1.5 L),
+    # NOT collapse into a dark halo (~4 L)!
+    assert abs(blended[73, 80, 0] - blended[73, 20, 0]) < 1.5
+    assert abs(blended[86, 80, 0] - blended[86, 20, 0]) < 1.5
+    # The bright white chip pixel itself still respects its exact in-gamut ceiling.
+    safe, _ = eng.preserve_chroma_in_gamut(source_lab + blended, source_lab)
+    assert safe[80, 80, 0] <= 100.0 + 1e-6
+    assert abs(safe[80, 80, 0] - source_lab[80, 80, 0]) < 2.0
+
+
+def test_isolated_bright_chips_does_not_flag_silver_or_smooth_orange_highlights():
+    from phone_texture import lighting
+
+    eng = lighting.engine("aluminum")
+    union = np.ones((100, 100), bool)
+    # Bright silver surface (L ~ 85) with a highlight band (L ~ 95): 0 pixels flagged.
+    silver_L = np.full((100, 100), 85.0)
+    silver_L[40:60, :] = 95.0
+    assert int(eng.isolated_bright_chips(silver_L, union).sum()) == 0
+    # Bright orange surface (L ~ 65) with a smooth highlight (L ~ 78): 0 pixels flagged.
+    orange_L = np.full((100, 100), 65.0)
+    orange_L[::2, 48:52] = 78.0
+    assert int(eng.isolated_bright_chips(orange_L, union).sum()) == 0

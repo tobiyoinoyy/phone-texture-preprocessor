@@ -1485,17 +1485,29 @@ def lighting_scope(source,face,job,folder):
             spec['local_checks'][name]=dict(mask=save_mask(folder/(name+'.png'),witness),
                 min_L=0,max_L=100,percentile=10,max_added_step_L=1.25,step_axis=0,
                 bounds_basis='Added lightness step across same-source-material pixels; real texture subtracted')
-    if face=='back' and view.get('correction_blends'):
-        metal=domain_mask('rear_perimeter')&(a[...,3]>=240)
-        peers=(domain_mask('camera_surround')|domain_mask('main_surface'))&(a[...,3]>=240)
-        edge=metal&ndimage.binary_dilation(peers)
-        yy,xx=np.indices((h,w))
-        nearest=np.argmin(np.stack([xx,w-1-xx,yy,h-1-yy]),axis=0)
-        peer_path=save_mask(folder/'rear-transition-peers.png',peers)
-        for side,index in [('left',0),('right',1),('top',2),('bottom',3)]:
-            key='rear_inner_boundary_'+side
-            spec['local_checks'][key]=dict(mask=save_mask(folder/(key+'.png'),edge&(nearest==index)),
-                boundary_peer_mask=peer_path,min_L=0,max_L=100,percentile=10,max_boundary_step_L=2.,
+    if face == 'back' and view.get('correction_blends'):
+        from .lighting import engine
+        alum = engine('aluminum')
+        metal = domain_mask('rear_perimeter') & (a[..., 3] >= 240)
+        peers = (domain_mask('camera_surround') | domain_mask('main_surface')) & (a[..., 3] >= 240)
+        # Source-only exclusion of compact exposed-metal white chips/scuffs on dark
+        # bodies so physically saturated defects do not block inner-boundary continuity.
+        src_chips = alum.isolated_bright_chips(alum.rgb_to_lab(a[..., :3])[..., 0], metal | peers)
+        metal_clean = metal & ~src_chips
+        peers_clean = peers & ~src_chips
+        edge_clean = metal_clean & ndimage.binary_dilation(peers_clean)
+        edge_raw = metal & ndimage.binary_dilation(peers)
+        yy, xx = np.indices((h, w))
+        nearest = np.argmin(np.stack([xx, w - 1 - xx, yy, h - 1 - yy]), axis=0)
+        use_clean = all(int((edge_clean & (nearest == i)).sum()) >= 20 for i in range(4))
+        edge = edge_clean if use_clean else edge_raw
+        peer_mask = peers_clean if use_clean else peers
+        peer_path = save_mask(folder / 'rear-transition-peers.png', peer_mask)
+        for side, index in [('left', 0), ('right', 1), ('top', 2), ('bottom', 3)]:
+            key = 'rear_inner_boundary_' + side
+            spec['local_checks'][key] = dict(
+                mask=save_mask(folder / (key + '.png'), edge & (nearest == index)),
+                boundary_peer_mask=peer_path, min_L=0, max_L=100, percentile=10, max_boundary_step_L=2.,
                 bounds_basis='99th percentile of added L step across source-defined metal-domain interfaces; both axes, peak <= 3 L')
     if face=='bottom' and view.get('source_label_location_hint_mask'):
         # A full-height label locator must not leave a rectangular low-lift
