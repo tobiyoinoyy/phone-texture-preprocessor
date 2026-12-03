@@ -239,3 +239,55 @@ def test_rear_shadow_plateau_core_accepts_dark_body_top_bevel_and_rejects_flat()
     L[:y0 + 10, int(w * 0.38):int(w * 0.67)] = 44.0
     with pytest.raises(rear_shadow.InsufficientRearShadowEvidence):
         rear_shadow._plateau_core(L)
+
+
+def test_sku_task_named_fields_and_legacy_tuple_parity(tmp_path):
+    task = automatic.SkuTask(
+        sku='SKU_99',
+        source=str(tmp_path / 'src'),
+        case=str(tmp_path / 'case'),
+        device='cpu',
+        cpu_threads=2,
+        model='iphone17pro',
+        debug_evidence=True,
+    )
+    assert task.sku == 'SKU_99' and task[0] == 'SKU_99'
+    assert task.case == str(tmp_path / 'case') and task[2] == str(tmp_path / 'case')
+    parsed = automatic._parse_task(task)
+    assert parsed['protection_policy'] == 'none'
+    assert parsed['review_fallback'] == 'preserve-source'
+    assert parsed['lighting_profile'] == 'accepted-shadow-lift-v2'
+    assert parsed['debug_evidence'] is True
+    legacy = automatic._parse_task(('SKU_01', str(tmp_path / 'src'), str(tmp_path / 'case'), 'cpu', 1, 'iphone17pro'))
+    assert legacy['protection_policy'] == 'sticker_only'
+    assert legacy['review_fallback'] == 'fail'
+    assert legacy['lighting_profile'] == 'baseline'
+
+
+def test_automatic_run_defaults_match_cli_and_runtime_config():
+    import inspect
+    from phone_texture.runtime_config import default_config
+
+    sig = inspect.signature(automatic.run)
+    cfg = default_config()['pipeline']
+    assert sig.parameters['protection_policy'].default == cfg['protection_policy'] == 'none'
+    assert sig.parameters['review_fallback'].default == cfg['review_fallback'] == 'preserve-source'
+    assert sig.parameters['lighting_profile'].default == cfg['lighting_profile'] == 'accepted-shadow-lift-v2'
+
+
+def test_save_mask_has_no_pillow_deprecation_warning(tmp_path):
+    import warnings
+    from phone_texture.auto_material import save_mask
+
+    mask = np.zeros((16, 16), dtype=bool)
+    mask[4:12, 4:12] = True
+    out = tmp_path / 'mask.png'
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter('always')
+        save_mask(out, mask)
+    deprecations = [w for w in caught if issubclass(w.category, DeprecationWarning)]
+    assert not deprecations
+    with Image.open(out) as im:
+        assert im.mode == 'L' and im.size == (16, 16)
+        arr = np.asarray(im)
+        assert arr[6, 6] == 255 and arr[0, 0] == 0

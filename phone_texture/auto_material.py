@@ -465,8 +465,8 @@ def source_color(image,mask):
     return np.median(samples,axis=0)
 
 
-def save_mask(path,mask):
-    Image.fromarray(mask.astype(np.uint8)*255,'L').save(path)
+def save_mask(path, mask):
+    Image.fromarray(mask.astype(np.uint8) * 255).save(path)
     return str(Path(path).resolve())
 
 

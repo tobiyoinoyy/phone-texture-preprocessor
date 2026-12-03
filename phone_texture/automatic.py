@@ -6,6 +6,7 @@ Automatic measurements are never written as human/agent visual approvals.
 Explicit geometry resume verifies the same SKU's sources and output hashes.
 """
 from pathlib import Path
+from typing import Any, NamedTuple, Optional
 import atexit
 import contextlib
 import concurrent.futures
@@ -156,35 +157,88 @@ def no_zone_effects(source,output,analysis):
     return report
 
 
+class SkuTask(NamedTuple):
+    """Typed, pickleable worker task (also supports legacy tuple indexing)."""
+    sku: str
+    source: str
+    case: str
+    device: str = 'auto'
+    cpu_threads: int = 1
+    model: Optional[str] = None
+    protection_policy: str = 'none'
+    review_fallback: str = 'preserve-source'
+    lighting_profile: str = 'accepted-shadow-lift-v2'
+    resume_case: Optional[str] = None
+    bottom_alignment: str = 'appearance'
+    source_body_reference_review: bool = False
+    saved_review_descriptor: Optional[Any] = None
+    require_geometry_resume: bool = False
+    side_candidate_review: bool = False
+    debug_evidence: bool = False
+
+
 def _parse_task(task):
-    protection_policy=task[6] if len(task)>=7 else 'sticker_only'
-    review_fallback=task[7] if len(task)>=8 else 'fail'
-    lighting_profile=task[8] if len(task)>=9 else 'baseline'
-    resume_case=task[9] if len(task)>=10 else None
-    bottom_alignment=task[10] if len(task)>=11 else 'appearance'
-    source_body_reference_review=task[11] if len(task)>=12 else False
-    saved_review_descriptor=task[12] if len(task)>=13 else None
-    require_geometry_resume=task[13] if len(task)>=14 else False
-    side_candidate_review=task[14] if len(task)>=15 else False
-    debug_evidence=task[15] if len(task)>=16 else False
-    if type(debug_evidence) is not bool:raise ValueError('debug_evidence must be an explicit bool')
-    if type(side_candidate_review) is not bool:raise ValueError('side_candidate_review must be an explicit bool')
-    if type(require_geometry_resume) is not bool:raise ValueError('require_geometry_resume must be an explicit bool')
-    if type(source_body_reference_review) is not bool:raise ValueError('source_body_reference_review must be an explicit bool')
-    if bottom_alignment not in ('appearance','off'):raise ValueError('Unknown bottom alignment mode')
+    if isinstance(task, SkuTask):
+        sku = task.sku
+        source = task.source
+        case = task.case
+        device = task.device
+        cpu_threads = task.cpu_threads
+        model = task.model
+        protection_policy = task.protection_policy
+        review_fallback = task.review_fallback
+        lighting_profile = task.lighting_profile
+        resume_case = task.resume_case
+        bottom_alignment = task.bottom_alignment
+        source_body_reference_review = task.source_body_reference_review
+        saved_review_descriptor = task.saved_review_descriptor
+        require_geometry_resume = task.require_geometry_resume
+        side_candidate_review = task.side_candidate_review
+        debug_evidence = task.debug_evidence
+    else:
+        # Backward-compatible adapter for legacy positional tuples (6..16 elements).
+        sku, source, case, device, cpu_threads, model = task[:6]
+        protection_policy = task[6] if len(task) >= 7 else 'sticker_only'
+        review_fallback = task[7] if len(task) >= 8 else 'fail'
+        lighting_profile = task[8] if len(task) >= 9 else 'baseline'
+        resume_case = task[9] if len(task) >= 10 else None
+        bottom_alignment = task[10] if len(task) >= 11 else 'appearance'
+        source_body_reference_review = task[11] if len(task) >= 12 else False
+        saved_review_descriptor = task[12] if len(task) >= 13 else None
+        require_geometry_resume = task[13] if len(task) >= 14 else False
+        side_candidate_review = task[14] if len(task) >= 15 else False
+        debug_evidence = task[15] if len(task) >= 16 else False
+    if type(debug_evidence) is not bool:
+        raise ValueError('debug_evidence must be an explicit bool')
+    if type(side_candidate_review) is not bool:
+        raise ValueError('side_candidate_review must be an explicit bool')
+    if type(require_geometry_resume) is not bool:
+        raise ValueError('require_geometry_resume must be an explicit bool')
+    if type(source_body_reference_review) is not bool:
+        raise ValueError('source_body_reference_review must be an explicit bool')
+    if bottom_alignment not in ('appearance', 'off'):
+        raise ValueError('Unknown bottom alignment mode')
     from .shadow_lift_profile import PROFILES
-    if lighting_profile not in PROFILES:raise ValueError('Unknown lighting profile')
-    sku,source,case,device,cpu_threads,model=task[:6];source=Path(source);case=Path(case)
-    if protection_policy not in ('sticker_only','none'):raise ValueError('Unknown automatic protection policy')
-    if side_candidate_review and (saved_review_descriptor is not None or not source_body_reference_review
-            or protection_policy!='none' or lighting_profile!='accepted-shadow-lift-v2'):
+    if lighting_profile not in PROFILES:
+        raise ValueError('Unknown lighting profile')
+    source = Path(source)
+    case = Path(case)
+    if protection_policy not in ('sticker_only', 'none'):
+        raise ValueError('Unknown automatic protection policy')
+    if side_candidate_review and (
+            saved_review_descriptor is not None or not source_body_reference_review
+            or protection_policy != 'none' or lighting_profile != 'accepted-shadow-lift-v2'):
         raise ValueError('Fresh side review requires current-source normal processing with none/accepted-shadow-lift-v2')
-    return dict(sku=sku,source=source,case=case,device=device,cpu_threads=cpu_threads,model=model,
-        protection_policy=protection_policy,review_fallback=review_fallback,lighting_profile=lighting_profile,
-        resume_case=resume_case,bottom_alignment=bottom_alignment,
-        source_body_reference_review=source_body_reference_review,saved_review_descriptor=saved_review_descriptor,
-        require_geometry_resume=require_geometry_resume,side_candidate_review=side_candidate_review,
-        debug_evidence=debug_evidence)
+    return dict(
+        sku=sku, source=source, case=case, device=device, cpu_threads=cpu_threads, model=model,
+        protection_policy=protection_policy, review_fallback=review_fallback, lighting_profile=lighting_profile,
+        resume_case=resume_case, bottom_alignment=bottom_alignment,
+        source_body_reference_review=source_body_reference_review,
+        saved_review_descriptor=saved_review_descriptor,
+        require_geometry_resume=require_geometry_resume,
+        side_candidate_review=side_candidate_review,
+        debug_evidence=debug_evidence,
+    )
 
 
 def _run_geometry_phase(task):
@@ -541,21 +595,28 @@ def process_one(task):
     return _run_downstream_phase(task,geo_state)
 
 
+def _task_case(task):
+    return Path(task.case if isinstance(task, SkuTask) else task[2])
+
+
 def worker(task):
-    case=Path(task[2]);case.parent.mkdir(parents=True,exist_ok=True)
-    with (case.parent/(case.name+'.log')).open('w') as log,contextlib.redirect_stdout(log),contextlib.redirect_stderr(log):
+    case = _task_case(task)
+    case.parent.mkdir(parents=True, exist_ok=True)
+    with (case.parent / (case.name + '.log')).open('w') as log, contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
         return process_one(task)
 
 
 def geometry_worker(task):
-    case=Path(task[2]);case.parent.mkdir(parents=True,exist_ok=True)
-    with (case.parent/(case.name+'.log')).open('w') as log,contextlib.redirect_stdout(log),contextlib.redirect_stderr(log):
+    case = _task_case(task)
+    case.parent.mkdir(parents=True, exist_ok=True)
+    with (case.parent / (case.name + '.log')).open('w') as log, contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
         return _run_geometry_phase(task)
 
 
 def downstream_worker(task, geo_state):
-    case=Path(task[2]);case.parent.mkdir(parents=True,exist_ok=True)
-    with (case.parent/(case.name+'.log')).open('a') as log,contextlib.redirect_stdout(log),contextlib.redirect_stderr(log):
+    case = _task_case(task)
+    case.parent.mkdir(parents=True, exist_ok=True)
+    with (case.parent / (case.name + '.log')).open('a') as log, contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
         return _run_downstream_phase(task, geo_state)
 
 
@@ -598,7 +659,7 @@ def export_complete_candidates(attempts,work,output):
 
 
 def run(source,work=None,output=None,*,jobs=1,device='auto',skus=None,single_name='SKU_01',cpu_threads=1,
-        inference_slots=None,experimental_concurrency=False,model=None,protection_policy='sticker_only',review_fallback='fail',lighting_profile='accepted-shadow-lift-v2',resume_geometry_from=None,bottom_alignment='appearance',source_body_reference_review=False,
+        inference_slots=None,experimental_concurrency=False,model=None,protection_policy='none',review_fallback='preserve-source',lighting_profile='accepted-shadow-lift-v2',resume_geometry_from=None,bottom_alignment='appearance',source_body_reference_review=False,
         saved_review_manifest=None,saved_review_manifest_sha256=None,require_geometry_resume=False,
         side_candidate_review=False,debug_evidence=False,verify_slot_consistency=True,fail_fast_slots=False,post_qa=True,runtime_config=None):
     from .frame_seams import profile
@@ -714,7 +775,27 @@ def run(source,work=None,output=None,*,jobs=1,device='auto',skus=None,single_nam
         normal_processing_skus=[n for n in valid_names if n not in saved_review_descriptors],
         saved_review_requires_current_sources_and_evidence=True,require_geometry_resume=require_geometry_resume)
     write(work/'protocol.json',protocol)
-    tasks=[(n,str(source if is_single else source/n),str(work/'cases'/n),device,cpu_threads,model,protection_policy,review_fallback,lighting_profile,str(resume_root/'cases'/n) if resume_root else None,bottom_alignment,source_body_reference_review,saved_review_descriptors.get(n),require_geometry_resume,side_candidate_review,debug_evidence) for n in valid_names]
+    tasks = [
+        SkuTask(
+            sku=n,
+            source=str(source if is_single else source / n),
+            case=str(work / 'cases' / n),
+            device=device,
+            cpu_threads=cpu_threads,
+            model=model,
+            protection_policy=protection_policy,
+            review_fallback=review_fallback,
+            lighting_profile=lighting_profile,
+            resume_case=str(resume_root / 'cases' / n) if resume_root else None,
+            bottom_alignment=bottom_alignment,
+            source_body_reference_review=source_body_reference_review,
+            saved_review_descriptor=saved_review_descriptors.get(n),
+            require_geometry_resume=require_geometry_resume,
+            side_candidate_review=side_candidate_review,
+            debug_evidence=debug_evidence,
+        )
+        for n in valid_names
+    ]
     total_skus=len(names)
     result=[]
     progress_rows=[]
@@ -753,12 +834,12 @@ def run(source,work=None,output=None,*,jobs=1,device='auto',skus=None,single_nam
                             try:
                                 geo_state,early=fut.result()
                             except Exception as exc:
-                                record_done(dict(sku=task[0],status='failed',six_faces_processed=False,error=str(exc)))
+                                record_done(dict(sku=task.sku,status='failed',six_faces_processed=False,error=str(exc)))
                             else:
                                 if early is not None:
                                     record_done(early)
                                 else:
-                                    cpu_futures[cpu_pool.submit(downstream_worker,task,geo_state)]=task[0]
+                                    cpu_futures[cpu_pool.submit(downstream_worker,task,geo_state)]=task.sku
                         else:
                             sku_name=cpu_futures.pop(fut)
                             try:
@@ -778,7 +859,7 @@ def run(source,work=None,output=None,*,jobs=1,device='auto',skus=None,single_nam
         else:
             with concurrent.futures.ProcessPoolExecutor(max_workers=jobs,mp_context=context,
                     initializer=initialize_worker,initargs=(context.Semaphore(slots), rt_cfg)) as pool:
-                futures={pool.submit(worker,t):t[0] for t in tasks}
+                futures={pool.submit(worker,t):t.sku for t in tasks}
                 for future in concurrent.futures.as_completed(futures):
                     try:row=future.result()
                     except Exception as exc:row=dict(sku=futures[future],status='failed',six_faces_processed=False,error=str(exc))
