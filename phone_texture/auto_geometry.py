@@ -8,7 +8,7 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 from phone_normalizer.frame_strip import _line
-from scripts.geometry_postprocess import rotate_alpha_safe
+from phone_texture._engines.geometry_postprocess import rotate_alpha_safe
 
 
 def trim_visible_canvas(image, paper=None):

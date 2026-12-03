@@ -14,7 +14,7 @@ CONTACT_FAILURES = (
 
 
 def recover_plate(matte, face, original_error):
-    from scripts.geometry_postprocess import process_array
+    from phone_texture._engines.geometry_postprocess import process_array
     from .auto_geometry import trim_visible_canvas
 
     if face not in ('front', 'back') or not str(original_error).startswith(CONTACT_FAILURES):

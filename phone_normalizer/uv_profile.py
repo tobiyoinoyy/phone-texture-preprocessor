@@ -16,7 +16,7 @@ from typing import Any, Dict, Mapping, Tuple, Union
 import numpy as np
 from PIL import Image
 
-from scripts.geometry_postprocess import DEFAULT_MAX_GEOMETRY_PIXELS, validate_geometry_size
+from phone_texture._engines.geometry_postprocess import DEFAULT_MAX_GEOMETRY_PIXELS, validate_geometry_size
 
 
 FACES = ("front", "back", "left", "right", "top", "bottom")

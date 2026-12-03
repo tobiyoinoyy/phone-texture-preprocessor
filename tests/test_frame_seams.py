@@ -9,13 +9,9 @@ from phone_texture.frame_seams import MODELS, profile, resized_chains
 
 
 @pytest.fixture
-def seam_engine(monkeypatch):
-    scripts=Path(__file__).resolve().parents[1]/'skills/phone-aluminum-frame-restore/scripts'
-    monkeypatch.syspath_prepend(str(scripts))
-    spec=importlib.util.spec_from_file_location('frame_seam_field_test',scripts/'match_uv_seams.py')
-    module=importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+def seam_engine():
+    from phone_texture.frame_seams import seam_engine as load_seam_engine
+    return load_seam_engine()
 
 
 def test_model_required_no_silent_shape_guess():

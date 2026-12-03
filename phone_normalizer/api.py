@@ -14,7 +14,7 @@ try:
     # In a source checkout ``scripts`` is a sibling package.  It is included in
     # the wheel by pyproject.toml as well, so this import also works after
     # installation.
-    from scripts.segmentation import (
+    from phone_texture._engines.segmentation import (
         DEFAULT_MAX_GEOMETRY_PIXELS,
         DEFAULT_BIREFNET_CPU_FALLBACK_MAX_SIDE,
         DEFAULT_BIREFNET_MAX_SIDE,

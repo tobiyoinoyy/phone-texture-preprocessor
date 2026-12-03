@@ -33,8 +33,8 @@ def host_sample(process=None):
 
 
 def code_hashes(repo):
-    paths=[*repo.glob('phone_texture/*.py'),repo/'skills/phone-aluminum-frame-restore/scripts/harmonize_aluminum.py']
-    return {str(p.relative_to(repo)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(paths)}
+    paths = sorted(p for p in (repo / 'phone_texture').rglob('*.py') if p.is_file())
+    return {str(p.relative_to(repo)): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
 
 
 def main():

@@ -28,7 +28,7 @@ texture_alignment = ["annotator.html"]
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["phone_texture*", "phone_normalizer*", "texture_alignment*", "scripts*"]
+include = ["phone_texture*", "phone_normalizer*", "texture_alignment*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

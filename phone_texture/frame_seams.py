@@ -4,11 +4,9 @@ Model UV geometry is fixed; all colors and material masks belong to this SKU.
 Run after structure alignment, without resampling or changing the final alpha.
 """
 import contextlib
-import importlib
 import io
 import json
 import shutil
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -58,10 +56,8 @@ def resized_chains(data, files):
 
 
 def seam_engine():
-    scripts = Path(__file__).resolve().parents[1]/'skills/phone-aluminum-frame-restore/scripts'
-    if str(scripts) not in sys.path:
-        sys.path.insert(0, str(scripts))
-    return importlib.import_module('match_uv_seams')
+    from ._engines import match_uv_seams
+    return match_uv_seams
 
 
 def terminal_metal(work, face, source_sha256):

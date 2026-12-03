@@ -14,8 +14,8 @@ from typing import Any, Callable, Optional
 import numpy as np
 from PIL import Image
 
-from scripts.precise_geometry import normalize_candidate
-from scripts.segmentation import normalize_image, validate_geometry_size
+from phone_texture._engines.precise_geometry import normalize_candidate
+from phone_texture._engines.segmentation import normalize_image, validate_geometry_size
 from .api import IMAGE_EXTENSIONS, Normalizer, NormalizerConfig
 from .uv_profile import align_to_profile, load_profile, orient_candidate
 

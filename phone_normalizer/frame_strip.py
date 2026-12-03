@@ -10,7 +10,7 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
-from scripts.geometry_postprocess import validate_geometry_size, rotate_alpha_safe
+from phone_texture._engines.geometry_postprocess import validate_geometry_size, rotate_alpha_safe
 
 
 def _line(x, y):

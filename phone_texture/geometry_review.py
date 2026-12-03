@@ -38,7 +38,7 @@ def guided_geometry(matte, face, guide, stage_sink=None, source_image=None):
     crop_xyxy is an enclosing work area, never an alternative to a support mask.
     Legacy rectangles that cut visible content now fail even if called reviewed.
     """
-    from scripts.geometry_postprocess import rotate_alpha_safe
+    from phone_texture._engines.geometry_postprocess import rotate_alpha_safe
     src = np.array(matte.convert('RGBA'))
     h, w = src.shape[:2]
     keep = read_mask(guide['retain_mask'], (w,h)) if guide.get('retain_mask') else None

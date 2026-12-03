@@ -23,7 +23,7 @@ def process_frames(sources, output_dir, *, face='bottom', device='auto', backend
         raise FileExistsError(f'Use a new output folder: {out}')
     for p in paths:
         with Image.open(p) as im:
-            from scripts.geometry_postprocess import validate_geometry_size
+            from phone_texture._engines.geometry_postprocess import validate_geometry_size
             validate_geometry_size(im.size)
     out.mkdir(parents=True)
     report={'mode':'frame_only','face':face,'success':False,'files':[]}

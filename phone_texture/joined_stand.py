@@ -4,7 +4,7 @@ from PIL import Image
 from scipy import ndimage
 from scipy.optimize import least_squares
 
-from scripts.geometry_postprocess import rotate_alpha_safe
+from phone_texture._engines.geometry_postprocess import rotate_alpha_safe
 
 
 def central_rail(raw, columns, rows):
