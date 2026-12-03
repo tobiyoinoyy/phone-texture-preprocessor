@@ -469,7 +469,10 @@ def propose(files, coordinate_mode='body_endpoints', antenna_evidence=None, side
         d_bot=float(np.mean(desired[2:]-np.median(measured_lines[2:],axis=1)))
         raw_mid_shift=int(round(.5*(d_top+d_bot)))
         mid_shift=0
-        if (coordinate_mode in ('canvas_pixel_centers',sbr.MODE)
+        from .runtime_config import get_active_config
+        rigid_mid_enabled = bool(get_active_config()['structure']['rigid_middle_shift_enabled'])
+        if (rigid_mid_enabled
+                and coordinate_mode in ('canvas_pixel_centers',sbr.MODE)
                 and proof.get('hardware_ranges')!='stationary_middle_without_button_localization'
                 and abs(raw_mid_shift)>=4):
             # Prefer centered controls if noisy rim contours sit too close to antennas.

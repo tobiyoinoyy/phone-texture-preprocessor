@@ -271,3 +271,110 @@ def test_runtime_config_controls_perspective_lighting_and_end_saturation(tmp_pat
     assert sel == {'top': p_top}
     assert sat_rep['strength'] == 0.0
     assert sat_rep['reason'] == 'disabled_by_config'
+
+
+def test_historical_9_items_validation_and_live_wiring(tmp_path, monkeypatch):
+    from phone_texture import auto_material, camera_metal, frame_end_color
+
+    # Strict validation for newly added knobs
+    with pytest.raises(ValueError, match='odd integer'):
+        rc.validate_config({'lighting': {'gamut_seed_window': 8}})
+    with pytest.raises(ValueError, match='high_key_min_p85_L'):
+        rc.validate_config({'lighting': {'high_key_min_p85_L': 105.0}})
+    with pytest.raises(ValueError, match='high_key_anchor_percentile'):
+        rc.validate_config({'lighting': {'high_key_anchor_percentile': 95}})
+    with pytest.raises(ValueError, match='plateau_shadow_max_lift_L'):
+        rc.validate_config({'lighting': {'plateau_shadow_max_lift_L': 50.0}})
+    with pytest.raises(ValueError, match='continuity_warning_limit_deltaE76'):
+        rc.validate_config({'seams': {'continuity_warning_limit_deltaE76': 20.0}})
+    with pytest.raises(ValueError, match='end_color_max_hue_shift_deg'):
+        rc.validate_config({'seams': {'end_color_max_hue_shift_deg': 30.0}})
+    with pytest.raises(ValueError, match='iphone17_back_side_target_edge_px'):
+        rc.validate_config({'geometry': {'iphone17_back_side_target_edge_px': 10.0}})
+    with pytest.raises(ValueError, match='Unknown structure key'):
+        rc.validate_config({'structure': {'bad_key': True}})
+
+    # Valid round-trip of all 9 items via diff_from_defaults
+    cfg = rc.validate_config({
+        'geometry': {
+            'trim_frame_stand_lip_enabled': False,
+            'iphone17_back_side_align_enabled': False,
+            'iphone17_back_side_target_edge_px': 2.5,
+        },
+        'lighting': {
+            'high_key_min_p85_L': 90.0,
+            'high_key_max_median_chroma': 8.0,
+            'high_key_anchor_percentile': 70,
+            'plateau_shadow_align_enabled': False,
+            'plateau_shadow_max_lift_L': 12.0,
+            'lens_rim_continuity_enabled': False,
+            'gamut_seed_quantile': 20.0,
+            'gamut_seed_window': 7,
+        },
+        'structure': {'rigid_middle_shift_enabled': False},
+        'seams': {
+            'allow_partial_seam': False,
+            'continuity_warning_limit_deltaE76': 5.5,
+            'end_color_glare_compression_enabled': False,
+            'end_color_max_hue_shift_deg': 10.0,
+        },
+    })
+    diff = rc.diff_from_defaults(cfg)
+    assert set(diff.keys()) == {'geometry', 'lighting', 'structure', 'seams'}
+
+    # Item 1: OPT-08 trigger thresholds (high_key_min_p85_L & high_key_max_median_chroma)
+    lab = np.zeros((20, 20, 3), dtype=float)
+    lab[..., 0] = 91.5
+    lab[..., 1] = 3.0
+    lab[..., 2] = 3.0  # chroma ~ 4.24
+    mask = np.ones((20, 20), dtype=bool)
+    assert shadow_lift_profile.high_key_neutral_metal_gate(lab, mask) is None
+    with rc.use_config({'lighting': {'high_key_min_p85_L': 90.0}}):
+        assert shadow_lift_profile.high_key_neutral_metal_gate(lab, mask) is not None
+    with rc.use_config({'lighting': {'high_key_min_p85_L': 90.0, 'high_key_max_median_chroma': 3.0}}):
+        assert shadow_lift_profile.high_key_neutral_metal_gate(lab, mask) is None
+
+    # Item 5: plateau_shadow_max_lift_L=0 disables lift cleanly
+    h, w = 220, 320
+    yy, xx = np.indices((h, w))
+    dist = np.hypot(xx - 100.0, yy - 110.0) - 36.0
+    flat = dist > 2.0
+    raw = np.zeros((h, w, 3), dtype=float)
+    raw[..., 0] = 40.0
+    lit = raw.copy()
+    shadow = flat & (dist > 3.0) & (dist < 22.0) & (xx > 130) & (np.abs(yy - 110) < 35)
+    raw[shadow, 0] -= 10.0
+    lit[shadow, 0] -= 10.0
+    with rc.use_config({'lighting': {'plateau_shadow_max_lift_L': 0.0}}):
+        rep0 = camera_metal._align_plateau_shadows(raw, lit.copy(), flat, [((100.0, 110.0, 36.0), dist, None, None)], None, scale=0.5)
+    assert rep0['status'] == 'disabled_by_config'
+    with rc.use_config({'lighting': {'plateau_shadow_max_lift_L': 4.0}}):
+        lit_cap = lit.copy()
+        rep_cap = camera_metal._align_plateau_shadows(raw, lit_cap, flat, [((100.0, 110.0, 36.0), dist, None, None)], None, scale=0.5)
+    assert rep_cap['status'] == 'applied' and rep_cap['max_added_L'] <= 4.05
+
+    # Item 7: gamut_seed_quantile & gamut_seed_window propagate into auto_material.propose_job
+    top_img = np.full((80, 500, 4), [200, 120, 80, 255], dtype=np.uint8)
+    top_p = tmp_path / 'top_gamut.png'
+    Image.fromarray(top_img).save(top_p)
+    with rc.use_config({'lighting': {'gamut_seed_quantile': 20.0, 'gamut_seed_window': 7}}):
+        job, _, _, _ = auto_material.propose_job(top_p, 'top', tmp_path / 'mat_gamut')
+    main_dom = next(d for d in job['views'][0]['domains'] if d['name'] == 'main_surface')
+    assert main_dom['gamut_continuity_seed_quantile'] == 20.0
+    assert main_dom['gamut_continuity_seed_window'] == 7
+
+    # Item 8: frame_end_color respects end_color_max_hue_shift_deg
+    seen_hue = []
+    eng = engine('aluminum')
+    orig_safe = eng.gamut_safe_lab
+    def spy_safe(src, prop, *, max_hue_shift_deg=None, **kw):
+        if max_hue_shift_deg is not None:
+            seen_hue.append(max_hue_shift_deg)
+        return orig_safe(src, prop, max_hue_shift_deg=max_hue_shift_deg, **kw)
+    monkeypatch.setattr(eng, 'gamut_safe_lab', spy_safe)
+    strip = np.full((60, 400, 4), [210, 120, 80, 255], dtype=np.uint8)
+    strip[:, :28, :3] = [120, 70, 50]  # Dark left end triggers correction
+    with rc.use_config({'seams': {'end_color_max_hue_shift_deg': 11.5, 'end_color_glare_compression_enabled': False}}):
+        frame_end_color.correct(strip, np.ones((60, 400), dtype=bool))
+    assert seen_hue and all(v == pytest.approx(11.5) for v in seen_hue)
+

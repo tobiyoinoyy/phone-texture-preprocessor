@@ -1120,17 +1120,23 @@ def propose_job(source,face,folder,companions=None,landmarks=None,protection_pol
                 # a single 2-4 px white scuff/ding can otherwise stamp a 40 px
                 # dark diamond halo. Left/right already use follow_source_edges
                 # and require exact per-pixel antenna-bevel highlight continuity.
-                domains[-1].update(gamut_continuity_seed_quantile=15,
-                                  gamut_continuity_seed_window=9)
+                from .runtime_config import get_active_config
+                lcfg = get_active_config()['lighting']
+                domains[-1].update(
+                    gamut_continuity_seed_quantile=float(lcfg['gamut_seed_quantile']),
+                    gamut_continuity_seed_window=int(lcfg['gamut_seed_window']),
+                )
         if face=='back' and name in ('camera_surround','main_surface'):
             # Saturated source highlights can make the final per-pixel gamut
             # limiter discontinuous well away from a material-domain seam.
             # Use an edge-preserving local quantile so 1-6 px metallic grain
             # glints never stamp dark pox-mark craters into shadowed metal.
+            from .runtime_config import get_active_config
+            lcfg = get_active_config()['lighting']
             domains[-1].update(
                 gamut_continuity_step_L=REAR_GAMUT_CONTINUITY_STEP_L,
-                gamut_continuity_seed_quantile=15,
-                gamut_continuity_seed_window=9,
+                gamut_continuity_seed_quantile=float(lcfg['gamut_seed_quantile']),
+                gamut_continuity_seed_window=int(lcfg['gamut_seed_window']),
             )
         if face=='back' and name=='main_surface' and mark.any():
             domains[-1].update(field='feature_excluded_gaussian',feature_mask=mark_path)

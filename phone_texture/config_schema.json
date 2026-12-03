@@ -162,6 +162,23 @@
           "type": "boolean",
           "default": true,
           "description": "Allow dark-chassis local-contrast retry during bottom port/hole alignment."
+        },
+        "trim_frame_stand_lip_enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable OPT-07 central stand-lip gray fringe trim on top/bottom frame edges."
+        },
+        "iphone17_back_side_align_enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable standard iPhone 17 back left/right narrow-band UV edge normalization."
+        },
+        "iphone17_back_side_target_edge_px": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 6.0,
+          "default": 1.5,
+          "description": "Target inset margin (px) for standard iPhone 17 back side edge normalization."
         }
       }
     },
@@ -204,6 +221,27 @@
           "default": 3.2,
           "description": "Max effective L* darkening for high-key neutral frames."
         },
+        "high_key_min_p85_L": {
+          "type": "number",
+          "minimum": 85.0,
+          "maximum": 99.0,
+          "default": 93.0,
+          "description": "Minimum p85 L* required to activate OPT-08 high-key neutral frame darkening."
+        },
+        "high_key_max_median_chroma": {
+          "type": "number",
+          "minimum": 2.0,
+          "maximum": 15.0,
+          "default": 6.5,
+          "description": "Maximum median chroma allowed for OPT-08 high-key neutral frame classification."
+        },
+        "high_key_anchor_percentile": {
+          "type": "integer",
+          "minimum": 50,
+          "maximum": 85,
+          "default": 65,
+          "description": "Source lightness percentile used as target anchor on high-key neutral frames."
+        },
         "clipped_highlight_chroma_enabled": {
           "type": "boolean",
           "default": true,
@@ -226,6 +264,23 @@
           "default": true,
           "description": "Enable V2 triple-camera metal surround and lens ring harmonization."
         },
+        "plateau_shadow_align_enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable global reference-plane cast shadow alignment on triple-camera plateaus."
+        },
+        "plateau_shadow_max_lift_L": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 34.0,
+          "default": 22.0,
+          "description": "Maximum lightness lift (L*) applied by triple-camera plateau shadow alignment."
+        },
+        "lens_rim_continuity_enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable lens bezel outer-groove continuity review pass."
+        },
         "flash_lip_enabled": {
           "type": "boolean",
           "default": true,
@@ -240,6 +295,32 @@
           "type": "boolean",
           "default": true,
           "description": "Enable medium-scale dark mottle & fine grain smoothing on warm saturated rear plateaus."
+        },
+        "gamut_seed_quantile": {
+          "type": "number",
+          "minimum": 1.0,
+          "maximum": 40.0,
+          "default": 15.0,
+          "description": "Robust local percentile for gamut-cap continuity propagation (suppresses grain/scuff dark halos)."
+        },
+        "gamut_seed_window": {
+          "type": "integer",
+          "minimum": 3,
+          "maximum": 19,
+          "default": 9,
+          "description": "Odd square window size (px) for robust gamut-cap seed quantile filtering."
+        }
+      }
+    },
+    "structure": {
+      "type": "object",
+      "description": "Side antenna and hardware structure alignment options.",
+      "additionalProperties": false,
+      "properties": {
+        "rigid_middle_shift_enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable OPT-06 rigid integer shift of middle button/SIM span when both side antennas share a common longitudinal shift."
         }
       }
     },
@@ -266,6 +347,30 @@
           "maximum": 5.0,
           "default": 2.0,
           "description": "Maximum p95 ΔE76 residual allowed across 4-corner frame UV seams."
+        },
+        "allow_partial_seam": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable OPT-01 decoupled partial seam & end-cap color processing when one frame face has an anomaly."
+        },
+        "continuity_warning_limit_deltaE76": {
+          "type": "number",
+          "minimum": 3.0,
+          "maximum": 15.0,
+          "default": 8.0,
+          "description": "Upper correction-step ΔE76 ceiling tolerated with a warning during UV seam corner smoothing."
+        },
+        "end_color_glare_compression_enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable localized corner specular glare hotspot compression on dark anodized frames (L* < 55)."
+        },
+        "end_color_max_hue_shift_deg": {
+          "type": "number",
+          "minimum": 2.0,
+          "maximum": 20.0,
+          "default": 6.0,
+          "description": "Maximum hue rotation (degrees) allowed during end-cap color gamut projection on bright chromatic frames."
         }
       }
     },

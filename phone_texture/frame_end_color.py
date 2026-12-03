@@ -143,13 +143,17 @@ def correct(rgba, metal):
         weight = smoothstep((30 - chroma_distance) / 12)
         active = (d < width)[None, :] & metal & (pixels[..., 3] > 0)
         if active.any():
+            from .runtime_config import get_active_config
+            seam_cfg = get_active_config()['seams']
+            glare_enabled = bool(seam_cfg['end_color_glare_compression_enabled'])
+            max_hue_deg = float(seam_cfg['end_color_max_hue_shift_deg'])
             src_lab = lab[active]
             step = (weight[..., None] * effective_offset[None, :, :])[active]
             proposed = src_lab + step
             # On dark anodized frames (L* < 55), compress localized curved-endcap
             # specular glare hotspots (> ref_L + 13) so one bright corner doesn't
             # turn into rough silver-white grain compared to the opposite end.
-            if dark_frame > 0.0:
+            if glare_enabled and dark_frame > 0.0:
                 spec_taper = np.broadcast_to(
                     smoothstep((.58 * width - d) / (.25 * width))[None, :], lab.shape[:2]
                 )[active]
@@ -157,7 +161,7 @@ def correct(rgba, metal):
                 excess = np.maximum(0.0, proposed[:, 0] - spec_cap)
                 if np.any(excess > 0.0):
                     proposed[:, 0] -= excess * 0.58 * dark_frame * spec_taper * weight[active]
-            safe_lab, _ = engine.gamut_safe_lab(src_lab, proposed, max_hue_shift_deg=6.0)
+            safe_lab, _ = engine.gamut_safe_lab(src_lab, proposed, max_hue_shift_deg=max_hue_deg)
             out[active, :3] = engine.lab_to_rgb(safe_lab)
         report.append(dict(info, status='corrected', extent_px=float(width)))
     return (out.swapaxes(0, 1) if vertical else out), report
@@ -226,10 +230,14 @@ def _verify_candidate(prepared, views, records, masks, chains, decisions, sigma,
     from .frame_seams import seam_engine
     from .iphone17_model_finish import _current_seam_readings
 
+    from .runtime_config import get_active_config
+    seam_cfg = get_active_config()['seams']
+    max_p95 = float(seam_cfg['maximum_p95_deltaE76'])
+    warn_limit = float(seam_cfg['continuity_warning_limit_deltaE76'])
     proof = {}
     selected = {face: Path(view['source']) for face, view in prepared.items()}
     readings = _current_seam_readings(selected, chains, masks, sigma) if chains else []
-    needed = [chain for chain, check in zip(chains, readings) if check['after_p95_deltaE76'] > 2.]
+    needed = [chain for chain, check in zip(chains, readings) if check['after_p95_deltaE76'] > max_p95]
     if needed:
         w.save(records / 'chains.json', dict(chains=needed))
         w.save(records / 'scene.json', {})
@@ -241,9 +249,9 @@ def _verify_candidate(prepared, views, records, masks, chains, decisions, sigma,
                    records_dir=str(records / 'seam-engine'), width_units=width_units,
                    sigma=sigma, guard_pixels=18, protection_feather=0,
                    max_lab_shift=[25, 15, 15], minimum_joint_coverage=.98,
-                   maximum_p95_deltaE76=2., sampling_refinements=3,
+                   maximum_p95_deltaE76=max_p95, sampling_refinements=3,
                    maximum_correction_step_deltaE76=3.,
-                   continuity_retry_sigmas=[2, 4, 6, 8], continuity_warning_limit_deltaE76=8.)
+                   continuity_retry_sigmas=[2, 4, 6, 8], continuity_warning_limit_deltaE76=warn_limit)
         w.save(records / 'job.json', job)
         with contextlib.redirect_stdout(io.StringIO()):
             match = seam_engine().run(records / 'job.json')
@@ -251,7 +259,7 @@ def _verify_candidate(prepared, views, records, masks, chains, decisions, sigma,
         selected = {f: (destination / (f + '.png') if f in chain_faces else Path(prepared[f]['source']))
                     for f in views}
         readings = _current_seam_readings(selected, chains, masks, sigma)
-    if any(r['after_p95_deltaE76'] > 2. for r in readings):
+    if any(r['after_p95_deltaE76'] > max_p95 for r in readings):
         raise ValueError('Endpoint correction failed final four-corner colour verification')
     helper = lighting.engine('aluminum')
     chain_faces_all = {s['name'] for c in chains for s in c['sides']}

@@ -880,9 +880,13 @@ def frame_geometry(matte, face, stage_sink=None,source_image=None,separate_suppo
     coverage=np.clip(np.minimum(y+1,lower)-np.maximum(y,upper),0,1)
     a[...,3]=np.minimum(a[...,3],np.rint(255*coverage).astype(np.uint8))
     if face in ('top', 'bottom'):
-        stand_lip_trim = _trim_frame_stand_lip(a, original, raw, top, bottom, proof.get('x_extent'))
-        if stand_lip_trim is not None:
-            proof['stand_lip_trim'] = stand_lip_trim
+        from .runtime_config import get_active_config
+        if get_active_config()['geometry']['trim_frame_stand_lip_enabled']:
+            stand_lip_trim = _trim_frame_stand_lip(a, original, raw, top, bottom, proof.get('x_extent'))
+            if stand_lip_trim is not None:
+                proof['stand_lip_trim'] = stand_lip_trim
+        else:
+            proof['stand_lip_trim'] = dict(status='disabled_by_config')
     if face == 'top':
         proof['automatic_checks']=verify_top_mask(original,a,top,bottom,proof)
     if stage_sink:

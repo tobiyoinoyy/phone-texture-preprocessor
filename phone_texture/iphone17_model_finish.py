@@ -205,12 +205,16 @@ def _match_frames(files, work, output, records, *, review_alignment=None):
     baseline=w.read(PROFILE.with_name('iphone17-frame-baseline.json'))
     w.save(records/'chains.json',dict(chains=resized_chains(baseline,files)))
     w.save(records/'scene.json',{})
+    from .runtime_config import get_active_config
+    seam_cfg = get_active_config()['seams']
+    max_p95 = float(seam_cfg['maximum_p95_deltaE76'])
+    warn_limit = float(seam_cfg['continuity_warning_limit_deltaE76'])
     job=dict(scene=str(records/'scene.json'),seam_chains=str(records/'chains.json'),views=views,
              output_dir=str(records/'baseline-frames'),records_dir=str(records/'engine'),width_units=.18,
              guard_pixels=18,sigma=2,protection_feather=0,max_lab_shift=[28,16,16],
-             minimum_joint_coverage=.98,maximum_p95_deltaE76=2.,sampling_refinements=2,
+             minimum_joint_coverage=.98,maximum_p95_deltaE76=max_p95,sampling_refinements=2,
              maximum_correction_step_deltaE76=3.,continuity_retry_sigmas=[2,4,6,8],
-             continuity_warning_limit_deltaE76=8.)
+             continuity_warning_limit_deltaE76=warn_limit)
     w.save(records/'job.json',job)
     effect_warnings = []
     # Preserve the reviewed frame lighting wherever it already matches the
@@ -344,6 +348,10 @@ def finish_frames_partial(files, work, output, records, eligible_faces, *, revie
     matched_chains = []
     matched_faces = set()
     if active_chains:
+        from .runtime_config import get_active_config
+        seam_cfg = get_active_config()['seams']
+        max_p95 = float(seam_cfg['maximum_p95_deltaE76'])
+        warn_limit = float(seam_cfg['continuity_warning_limit_deltaE76'])
         chain_faces = sorted({s['name'] for c in active_chains for s in c['sides']})
         w.save(records / 'current-chains.json', dict(chains=active_chains))
         w.save(records / 'scene.json', {})
@@ -351,9 +359,9 @@ def finish_frames_partial(files, work, output, records, eligible_faces, *, revie
                    views={f: views[f] for f in chain_faces}, output_dir=str(baseline_dir),
                    records_dir=str(records / 'current-engine'), width_units=.18, guard_pixels=18,
                    sigma=2, protection_feather=0, max_lab_shift=[28, 16, 16],
-                   minimum_joint_coverage=.98, maximum_p95_deltaE76=2., sampling_refinements=2,
+                   minimum_joint_coverage=.98, maximum_p95_deltaE76=max_p95, sampling_refinements=2,
                    maximum_correction_step_deltaE76=3., continuity_retry_sigmas=[2, 4, 6, 8],
-                   continuity_warning_limit_deltaE76=8.)
+                   continuity_warning_limit_deltaE76=warn_limit)
         w.save(records / 'current-job.json', job)
         try:
             with contextlib.redirect_stdout(io.StringIO()):

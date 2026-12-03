@@ -158,6 +158,11 @@ def continue_review(case, sku, review_dir=None):
                                          review_alignment=frame_alignment)
             selected.update({f:finished/(f+'.png') for f in FRAMES})
         else:
+            from .runtime_config import get_active_config
+            if not get_active_config()['seams']['allow_partial_seam']:
+                if unavailable:
+                    raise ValueError('接缝缺少已确认的边框几何（已关闭局部接缝）：' + '、'.join(unavailable))
+                raise ValueError('接缝缺少本机边框金属蒙版（已关闭局部接缝）：' + '、'.join(missing_masks))
             eligible = [f for f in FRAMES if geometry_states[f] in ('geometry', 'contact_candidate')
                         and (review/'material-inputs'/f/'main_surface.png').is_file()]
             if not eligible:
@@ -195,10 +200,16 @@ def continue_review(case, sku, review_dir=None):
         try:
             edge_candidate, back_edges = normalize_back_edges(Image.open(selected['back']))
             try:
-                edge_candidate, side_edges = normalize_back_side_edges(
-                    edge_candidate,
-                    camera_profile=w.read(BACK_PROFILE)['camera'],
-                )
+                from .runtime_config import get_active_config
+                gcfg = get_active_config()['geometry']
+                if gcfg['iphone17_back_side_align_enabled']:
+                    edge_candidate, side_edges = normalize_back_side_edges(
+                        edge_candidate,
+                        target_edge=float(gcfg['iphone17_back_side_target_edge_px']),
+                        camera_profile=w.read(BACK_PROFILE)['camera'],
+                    )
+                else:
+                    side_edges = dict(applied=False, status='disabled_by_config')
                 back_edges = dict(back_edges, side_edge_normalization=side_edges)
             except ValueError as side_error:
                 notes.append(dict(face='back', stage='back_side_edges', error=str(side_error)))

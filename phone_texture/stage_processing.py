@@ -583,6 +583,8 @@ def process_stages(case, sku, geometry, files, manifest, model, protection_polic
         verify_sources()
         stage('current_side_candidate_generation_and_checks', begin)
 
+    from .runtime_config import get_active_config
+    allow_partial_seam = bool(get_active_config()['seams']['allow_partial_seam'])
     if state['structure'] == 'complete' and all(
             face in checks or frame_seams.terminal_metal(case/'work', face, per_face[face].get('source_sha256'))
             for face in pipeline.FRAMES):
@@ -613,7 +615,7 @@ def process_stages(case, sku, geometry, files, manifest, model, protection_polic
             failure('seam', None, error)
             state['seam'] = 'failed'
         stage('frame_seams_and_checks', begin)
-    elif not (side_review and side_review.get('complete')):
+    elif not (side_review and side_review.get('complete')) and allow_partial_seam:
         # OPT-01: Decouple single-face anomalies from blocking all 4 frames.
         # Run single-face end-cap colour on every frame with verified lighting
         # and source metal masks, and match UV seams on structurally valid chains.

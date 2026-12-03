@@ -24,7 +24,16 @@ def finish_back(image):
     leveled, edges = normalize_back_edges(canvas)
     top = edges['top']
     registered, camera = register_camera(leveled, center_tolerance=.30, measure=glass_edges)
-    finished, side_edges = normalize_back_side_edges(registered, camera_profile=camera_profile)
+    from .runtime_config import get_active_config
+    gcfg = get_active_config()['geometry']
+    if gcfg['iphone17_back_side_align_enabled']:
+        finished, side_edges = normalize_back_side_edges(
+            registered,
+            target_edge=float(gcfg['iphone17_back_side_target_edge_px']),
+            camera_profile=camera_profile,
+        )
+    else:
+        finished, side_edges = registered, dict(applied=False, status='disabled_by_config')
     return finished, dict(
         camera,
         source_size=source_size,

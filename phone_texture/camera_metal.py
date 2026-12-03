@@ -373,7 +373,11 @@ def _align_plateau_shadows(raw, lab, flat, geometry, flash_dist, scale):
     active = strength > 0.01
     if not active.any():
         return dict(status="clear", pixels=0)
-    shift = np.clip(ref_lit[active] - lit_sm[active], [0.0, -6.0, -10.0], [22.0, 6.0, 10.0])
+    from .runtime_config import get_active_config
+    max_lift_l = float(get_active_config()['lighting']['plateau_shadow_max_lift_L'])
+    if max_lift_l <= 0.0:
+        return dict(status="disabled_by_config", pixels=0)
+    shift = np.clip(ref_lit[active] - lit_sm[active], [0.0, -6.0, -10.0], [max_lift_l, 6.0, 10.0])
     delta = strength[active, None] * shift
     available = np.maximum(raw[..., 0][active] + 44.0 - lab[..., 0][active], 0.0)
     delta *= np.minimum(1.0, available / np.maximum(delta[:, 0], 1e-7))[:, None]
@@ -593,11 +597,18 @@ def apply(source, source_lab, output_lab, allowed, plan, plateau=None, *, exteri
         lab[..., 0][changed], raw[..., 0][changed] - 34, raw[..., 0][changed] + 34
     )
     report["lens_cast_shadow"] = _cast_shadows(raw, lab, flat, geometry, lenses, lit_edges)
+    lcfg = get_active_config()['lighting']
     if plan["layout"] == "triple":
-        report["plateau_shadow_align"] = _align_plateau_shadows(raw, lab, flat, geometry, flash_dist, scale)
+        if lcfg['plateau_shadow_align_enabled']:
+            report["plateau_shadow_align"] = _align_plateau_shadows(raw, lab, flat, geometry, flash_dist, scale)
+        else:
+            report["plateau_shadow_align"] = dict(status="disabled_by_config", pixels=0)
     review('exterior', 'cast_shadow', flat)
-    from .lens_rim_continuity import review as review_rim_continuity
-    report['rim_continuity'] = [review_rim_continuity(raw, lab, metal, lens, flat) for lens in lenses]
+    if lcfg['lens_rim_continuity_enabled']:
+        from .lens_rim_continuity import review as review_rim_continuity
+        report['rim_continuity'] = [review_rim_continuity(raw, lab, metal, lens, flat) for lens in lenses]
+    else:
+        report['rim_continuity'] = [dict(status='disabled_by_config') for _ in lenses]
     report['spot_review'] = spot_checks
     changed = np.max(abs(lab - output_lab[:bottom]), axis=-1) > 1e-6
     return lab, changed, report

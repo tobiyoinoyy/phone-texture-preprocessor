@@ -113,6 +113,7 @@ def run(work, sku, model, output, records, *, model_sha256=None, terminal_source
     from .runtime_config import get_active_config
     seam_cfg = get_active_config()['seams']
     max_p95 = float(seam_cfg['maximum_p95_deltaE76'])
+    warn_limit = float(seam_cfg['continuity_warning_limit_deltaE76'])
     end_color_enabled = bool(seam_cfg['frame_end_color_enabled'])
     job = dict(scene=str(records/'scene.json'), seam_chains=str(chains_path),
         views=views, output_dir=str(records/'matched-frames'), records_dir=str(records/'engine'),
@@ -122,7 +123,7 @@ def run(work, sku, model, output, records, *, model_sha256=None, terminal_source
         maximum_correction_step_deltaE76=3.0,
         # 2026-11-09: rounded rim ends can make a steep step; smooth along the
         # seam first, else apply with a hint up to 8 (user: effect issues hint).
-        continuity_retry_sigmas=[2, 4, 6, 8], continuity_warning_limit_deltaE76=8.0)
+        continuity_retry_sigmas=[2, 4, 6, 8], continuity_warning_limit_deltaE76=warn_limit)
     write(records/'job.json', job)
     module = seam_engine()
     with contextlib.redirect_stdout(io.StringIO()):
@@ -270,6 +271,7 @@ def run_partial(work, sku, model, output, records, selected_files, eligible_face
     from .runtime_config import get_active_config
     seam_cfg = get_active_config()['seams']
     max_p95 = float(seam_cfg['maximum_p95_deltaE76'])
+    warn_limit = float(seam_cfg['continuity_warning_limit_deltaE76'])
     end_color_enabled = bool(seam_cfg['frame_end_color_enabled'])
     matched_chains = []
     matched_faces = set()
@@ -285,7 +287,7 @@ def run_partial(work, sku, model, output, records, selected_files, eligible_face
             max_lab_shift=[25, 15, 15], minimum_joint_coverage=.98,
             maximum_p95_deltaE76=max_p95, sampling_refinements=3 if terminal_sources else 2,
             maximum_correction_step_deltaE76=3.0,
-            continuity_retry_sigmas=[2, 4, 6, 8], continuity_warning_limit_deltaE76=8.0)
+            continuity_retry_sigmas=[2, 4, 6, 8], continuity_warning_limit_deltaE76=warn_limit)
         write(records / 'job.json', job)
         try:
             with contextlib.redirect_stdout(io.StringIO()):

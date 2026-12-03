@@ -74,17 +74,22 @@ HIGH_KEY_MAX_EFFECTIVE_DARKEN_L = 3.2
 def high_key_neutral_metal_gate(lab, fit_mask):
     """Detect overexposed low-chroma white/silver frame metal strictly from this source.
 
-    Returns audit metrics dict when median chroma <= 6.5 (excluding all colored
-    finishes: Lavender >= 7.4, Sage Green >= 10.6, Mist Blue >= 16.1, Deep Blue,
-    Cosmic Orange) AND p85 L* >= 93.0 (excluding Black <= 68 and normal silver).
-    Otherwise returns None so non-high-key or colored phones are untouched.
+    Returns audit metrics dict when median chroma <= high_key_max_median_chroma
+    (default 6.5, excluding all colored finishes) AND p85 L* >= high_key_min_p85_L
+    (default 93.0, excluding Black and normal silver). Otherwise returns None.
     """
+    from .runtime_config import get_active_config
+    lcfg = get_active_config()['lighting']
+    if not lcfg['high_key_neutral_darken_enabled']:
+        return None
+    max_chroma = float(lcfg['high_key_max_median_chroma'])
+    min_p85 = float(lcfg['high_key_min_p85_L'])
     if fit_mask is None or int(np.count_nonzero(fit_mask)) < 64:
         return None
     sub = lab[fit_mask]
     med_chroma = float(np.median(np.hypot(sub[:, 1], sub[:, 2])))
     p50_L, p65_L, p85_L = [float(v) for v in np.percentile(sub[:, 0], [50.0, 65.0, 85.0])]
-    if med_chroma > HIGH_KEY_MAX_MEDIAN_CHROMA or p85_L < HIGH_KEY_MIN_P85_L:
+    if med_chroma > max_chroma or p85_L < min_p85:
         return None
     return dict(
         method='opt08_scheme_a_per_source_high_key_v1',
@@ -131,10 +136,11 @@ def reference(a, domain, engine, *, lab=None, face=None):
     if domain.get('name') == 'main_surface' and mask.any():
         if face in ('top', 'bottom', 'left', 'right'):
             from .runtime_config import get_active_config
-            if get_active_config()['lighting']['high_key_neutral_darken_enabled']:
+            lcfg = get_active_config()['lighting']
+            if lcfg['high_key_neutral_darken_enabled']:
                 high_key_info = high_key_neutral_metal_gate(lab, mask)
                 if high_key_info is not None:
-                    percentile = HIGH_KEY_ANCHOR_PERCENTILE
+                    percentile = int(lcfg['high_key_anchor_percentile'])
         chroma = np.hypot(lab[..., 1], lab[..., 2])
         med_chroma = float(np.median(chroma[mask]))
         if med_chroma >= 15.0:
