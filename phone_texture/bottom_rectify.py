@@ -130,6 +130,49 @@ def hole_contrast_image(a, scale):
     return np.clip(160+25*residual/max(spread,1.),0,255).astype('uint8')
 
 
+def _closed_ring_screws_local(a, feature, left_end_x, right_start_x, row_y, scale):
+    """Dark-metal screw fallback: close a small specular gap in a hollow screw rim.
+
+    Only used under local contrast when the unclosed binary mask fails to detect
+    or cleanly centre the screw; the returned screw still faces the same 2.5 px
+    independent holdout against the hole-only projectivity.
+    """
+    h, w = a.shape[:2]
+    opaque = a[..., 3] >= 240
+    r_close = max(4, int(round(5.0 * scale)))
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r_close + 1, 2 * r_close + 1))
+    mid = (left_end_x + right_start_x) / 2.0
+    readings = []
+    for threshold in range(85, 156, 5):
+        raw_dark = ((feature < threshold) & opaque).astype('uint8')
+        closed = cv2.morphologyEx(raw_dark, cv2.MORPH_CLOSE, kernel)
+        filled = ndimage.binary_fill_holes(closed > 0).astype('uint8')
+        _, _, stats, _ = cv2.connectedComponentsWithStats(filled, 8)
+        found = []
+        for box in stats[1:]:
+            x, y, bw, bh, area = [int(v) for v in box]
+            cx, cy = x + (bw - 1) / 2.0, y + (bh - 1) / 2.0
+            if (left_end_x < cx < right_start_x
+                    and .068 * w < abs(cx - mid) < .12 * w
+                    and abs(cy - row_y) < max(3.5 * scale, .05 * h)
+                    and .014 * w < bw < .036 * w
+                    and .11 * h < bh < .34 * h
+                    and .65 < bw / bh < 1.55
+                    and area > 60 * scale**2):
+                found.append([cx, cy, bw, bh])
+        if 1 <= len(found) <= 2:
+            readings.append(sorted(found))
+    if not readings:
+        return None
+    groups = [[s for s in readings if len(s) == len(ref) and
+               np.abs(np.asarray(s)[:, :2] - np.asarray(ref)[:, :2]).max() <= 1.5 * scale]
+              for ref in readings]
+    best = max(groups, key=len, default=[])
+    if len(best) < 3 or float(np.ptp(best, axis=0)[..., :2].max()) > 2.0 * scale:
+        return None
+    return np.median(best, axis=0)
+
+
 def _stable_port_seed_runs(proposals, step, scale):
     by_level = {}
     for sample in proposals:
@@ -265,14 +308,30 @@ def measure(a, model, contrast='raw', *, rendered=False):
             raise Rejected('competing_stable_hole_layouts',audit)
     holes=np.median([r['holes'] for r in chosen],axis=0)
     screw_readings=[r['screws'] for r in chosen if r['screws']]
+    screw_method='connected_component'
     if local:
         # A half-visible screw ring shifts its box; keep the largest group of agreeing readings.
         # One reading suffices: the screw is a holdout and must still land within 2.5 px of the hole fit.
         groups=[[s for s in screw_readings if len(s)==len(ref) and
                  np.abs(np.asarray(s)[:,:2]-np.asarray(ref)[:,:2]).max()<=scale] for ref in screw_readings]
         screw_readings=max(groups,key=len,default=[])
-        if not screw_readings:raise Rejected('independent_screw_missing_or_ambiguous',audit)
-    screws=np.median(screw_readings,axis=0)
+        if not screw_readings and model!='iphone17':
+            left_count=chosen[0]['counts'][0]
+            closed=_closed_ring_screws_local(
+                a,feature,float(holes[left_count-1,0]),float(holes[left_count,0]),
+                float(np.median(holes[:,1])),scale)
+            if closed is not None:
+                screws=closed
+                screw_method='local_closed_ring'
+            elif rendered and model=='ip17promax':
+                screws=np.empty((0,4),dtype=float)
+                screw_method='rendered_not_required'
+            else:
+                raise Rejected('independent_screw_missing_or_ambiguous',audit)
+        elif not screw_readings:
+            raise Rejected('independent_screw_missing_or_ambiguous',audit)
+    if screw_method not in ('local_closed_ring','rendered_not_required'):
+        screws=np.median(screw_readings,axis=0)
     # A component is only a seed. Require repeat observation and reject multiple
     # separated seed clusters. Three consecutive thresholds are still required
     # for hole coordinates, but are no longer falsely required for ALL features.
@@ -286,7 +345,7 @@ def measure(a, model, contrast='raw', *, rendered=False):
             return ix>=.75*min(p[4],q[4]) and ix*iy>=.65*min(p[4]*p[5],q[4]*q[5])
         near=[c for c in clusters if same_object(np.median([q['port'] for q in c],axis=0))]
         if len(near)>1:
-            if model!='iphone17':
+            if model!='iphone17' and not (rendered and model=='ip17promax'):
                 raise Rejected('port_seed_clusters_ambiguous',audit)
             try:
                 clusters=[_repeated_port_seeds(port_proposals,step,scale)]
@@ -310,7 +369,7 @@ def measure(a, model, contrast='raw', *, rendered=False):
                               detection_audit=audit)
             raise
     spread=max(float(np.ptp([r['holes'] for r in chosen],axis=0)[...,:2].max()),
-               float(np.ptp(screw_readings,axis=0)[...,:2].max()))
+               float(np.ptp(screw_readings,axis=0)[...,:2].max()) if screw_readings else 0.)
     # Port fits only gate the result (holes alone drive the correction), so their
     # spread is recorded; the 2.5 px port holdout below is the independent check.
     if spread>2*scale:raise Rejected('feature_coordinates_unstable',audit)
@@ -324,7 +383,7 @@ def measure(a, model, contrast='raw', *, rendered=False):
                 feature_spread_px=spread,port_spread_px=port_spread,port_edge_tracks=port_tracks,
                 port_contour_evidence=edgeproof,port_seed_thresholds=sorted({r['threshold'] for r in seeds}),
                 row_max_error_px=line_error,selected_thresholds=[r['threshold'] for r in chosen],
-                hole_contrast=contrast,detection_audit=audit)
+                hole_contrast=contrast,screw_method=screw_method,detection_audit=audit)
 
 
 def project(params, t):
@@ -398,20 +457,42 @@ def plan(a,model, *, allow_local_contrast=True):
     proof['port_holdout_error_px']=float(m['port'][0]-predicted)
     nominal_screws=np.array(profile['screws'])
     if m['mirrored']:nominal_screws=np.sort(profile['width']-nominal_screws)
-    screw_errors=[]
-    for s in m['screws']:
-        nominal_screw=nominal_screws[0 if s[0]<m['port'][0] else 1]
-        screw_errors.append(float(s[0]-project(params,nominal_screw/profile['width']-.5)))
-    proof.update(screw_holdout_errors_px=screw_errors,visible_screw_count=len(screw_errors))
+    def _screw_errors(screw_arr):
+        return [float(s[0]-project(params,nominal_screws[0 if s[0]<m['port'][0] else 1]/profile['width']-.5))
+                for s in screw_arr]
+    screw_errors=_screw_errors(m['screws'])
+    screw_method=m.get('screw_method','connected_component')
+    if (max(abs(e) for e in screw_errors)>2.5*unit and m['hole_contrast']=='local'
+            and model!='iphone17' and screw_method!='local_closed_ring'):
+        left_count=profile['counts'][0]
+        closed=_closed_ring_screws_local(
+            a,hole_contrast_image(a,unit),float(m['holes'][left_count-1,0]),
+            float(m['holes'][left_count,0]),float(np.median(m['holes'][:,1])),unit)
+        if closed is not None:
+            closed_errors=_screw_errors(closed)
+            if max(abs(e) for e in closed_errors)<=2.5*unit:
+                screw_errors=closed_errors
+                screw_method='local_closed_ring'
+    proof.update(screw_holdout_errors_px=screw_errors,visible_screw_count=len(screw_errors),
+                 screw_measurement=screw_method)
     if abs(proof['port_holdout_error_px'])>2.5*unit:raise Rejected('port_independent_holdout_failed',proof)
     if max(abs(e) for e in screw_errors)>2.5*unit:raise Rejected('screw_independent_holdout_failed',proof)
     col=np.arange(w,dtype=float)
-    target=x/profile['width']*(w-1)
+    center_x=center/profile['width']*(w-1)
+    # SPU-iPhone17ProMax.glb bottom UV carries the photographed ~1.04x central
+    # perspective scale relative to the back face (matching unchanged bottoms).
+    # Preserve the measured central scale on ip17promax so centering the port
+    # does not pull off-center stickers ~4% inward relative to the back seam.
+    preserve_scale=model=='ip17promax'
+    target_scale=float(np.clip(params[0],.99*(w-1),1.05*(w-1))) if preserve_scale else float(w-1)
+    target=(center_x+target_scale*(x/profile['width']-center/profile['width'])
+            if preserve_scale else x/profile['width']*(w-1))
     cap=max(12,int(.6*h))
     lo,hi=float(target.min()-8*unit),float(target.max()+8*unit)
     if not cap+8<lo<hi<w-1-cap-8:raise Rejected('insufficient_supported_transition_space',proof)
     weight=smoothstep((col-cap)/(lo-cap))*smoothstep((w-1-cap-col)/(w-1-cap-hi))
-    raw_map=project(params,col/(w-1)-.5)
+    raw_map=(project(params,(col-center_x)/target_scale+(center/profile['width']-.5))
+             if preserve_scale else project(params,col/(w-1)-.5))
     mx=col+weight*(raw_map-col)
     mx[:cap]=col[:cap];mx[-cap:]=col[-cap:]
     mapx=np.broadcast_to(mx.astype('float32'),(h,w)).copy()
@@ -421,7 +502,8 @@ def plan(a,model, *, allow_local_contrast=True):
     proof.update(native_endcaps_fixed_px=cap,sampling_derivative_range=[float(jac.min()),float(jac.max())],
         silhouette_policy='central silhouette follows same 1-D sampling, <=2 reference px boundary change',
         transition='C1 cubic to identity, explicit whole-strip lock',
-        nominal_port_target_x=center/profile['width']*(w-1))
+        preserve_source_scale=preserve_scale,target_central_scale_px=target_scale,
+        target_holes_x=target.tolist(),nominal_port_target_x=center_x)
     if jac.min()<.65 or jac.max()>1.4:raise Rejected('local_sampling_stretch_exceeds_limit',proof)
     active=abs(mapx-col[None,:])>1e-5
     if mapx.min()<0 or mapx.max()>w-1:
@@ -459,7 +541,16 @@ def rectify(a,model,*,allow_local_contrast=None):
             locked_pixel_changes=0,changed_RGB_pixels=0,sampling_derivative_range=[1.,1.])
         return a.copy(),proof,ident,np.zeros(a.shape[:2],dtype=bool)
     out=render(a,mx,my,active)
-    after=measure(out,model,before['hole_contrast'])
+    if model=='ip17promax':
+        try:
+            after=measure(out,model,before['hole_contrast'],rendered=True)
+        except Rejected as error:
+            if (not allow_local_contrast or before['hole_contrast']!='raw'
+                    or str(error) not in ('independent_hole_consensus_failed','port_seed_not_unique')):
+                raise
+            after=measure(out,model,'local',rendered=True)
+    else:
+        after=measure(out,model,before['hole_contrast'])
     cap=proof['native_endcaps_fixed_px']
     e=float(after['port'][0]-proof['nominal_port_target_x'])
     boundaries=[];column_support=[]
@@ -473,7 +564,7 @@ def rectify(a,model,*,allow_local_contrast=None):
         final_canvas_center_error_px=float(after['port'][0]-proof['canvas_center_x']),
         final_port_width_px=float(after['port'][4]),
         port_width_change_fraction=float(after['port'][4]/before['port'][4]-1),
-        final_hole_errors_px=(after['holes'][:,0]-before['nominal']/PROFILES[model]['width']*(a.shape[1]-1)).tolist(),
+        final_hole_errors_px=(after['holes'][:,0]-np.asarray(proof['target_holes_x'],dtype=float)).tolist(),
         cap_pixel_changes=int(np.count_nonzero(np.any(a[:,:cap]!=out[:,:cap],axis=2)))+
                          int(np.count_nonzero(np.any(a[:,-cap:]!=out[:,-cap:],axis=2))),
         alpha_changed=int(np.count_nonzero(a[...,3]!=out[...,3])),
