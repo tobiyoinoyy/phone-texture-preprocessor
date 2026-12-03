@@ -1,5 +1,27 @@
 # 更新记录
 
+## 六面工坊 0.2.8 — 2026-12-03
+
+产品版本 **0.2.8**，处理引擎与插件版本 **1.6.8**。
+
+### 深色机身露白磕碰与底面贴纸全链路暗晕根治
+- **背面露白磕碰点周边暗晕修复**：`harmonize_aluminum.isolated_bright_chips()`（纯源图局部中值 + 面积占比判断，对银/橙平滑亮面零误触发）在 `blend_correction_boundary()` 与 `auto_material.lighting_scope()` 同步过滤物理饱和露白点，避免其作为 `0.6 L/px` 限幅种子拖垮周边深色金属提亮，同时原像素保留真实露白瑕疵。
+- **全机 3 类同源暗晕统一修复**：
+  - **顶/底面露白点及五角螺丝 40~60px 菱形黑斑（`top`/`bottom`）**：`continuous_gamut_limits()` 新增 `exclude_bright_chips` 过滤，彻底消除深色顶/底框局部菱形暗坑；
+  - **深蓝机底面白色贴纸向两侧金属渗出 1.5~2.4 万像素黑影（`bottom`）**：新增 `gamut_continuity_barrier_mask` 分区隔离传播，在贴纸与金属源图亮差超过 `bright_chip_contrast_L` 时隔离金属与白纸的限幅传播——既消除 Type-C 口与喇叭孔周边金属暗影，又保持贴纸内印刷黑字原样锐利不发灰，且银/橙机 `p99_diff = 0.0`；
+  - **左右侧框与按键孤立白点暗斑（`left`/`right`/`hardware_*`）**：同步接入 `exclude_bright_chips`，消除常规提亮下 2~4px 露白点引发的局部暗坑。
+- **底面接口与贴纸对齐加固**：`bottom_rectify.py` 补全端口与深色孔洞边界鲁棒对齐修复。
+
+### 后台运行配置扩展至 104 项严格校验参数（`phone-texture-config/v1`）
+- 在 `0.2.7` 86 项基础上新增 9 组历史调参项与暗晕防扩散 2 项参数（`lighting.bright_chip_halo_guard_enabled`、`lighting.bright_chip_contrast_L`），同步更新 [runtime_config.py](phone_texture/runtime_config.py) 与随包发布的 [config_schema.json](phone_texture/config_schema.json)，覆盖 `pipeline` / `geometry` / `lighting` / `structure` / `seams` / `post_qa` 共 **104 项参数**，默认值与既有行为保持完全兼容。
+
+### 工程架构重构与技术债清零（无行为回退）
+- **单一事实源引擎收编**：将 9 个核心处理引擎统一收编至 `phone_texture/_engines/`，`scripts/` 与 `skills/*/scripts/` 转为薄入口 shim（净减 1,400+ 行重复代码），从 `pyproject.toml` 移除 `scripts*` 打包污染，脱离 git 仓库独立 wheel 安装可正常运行。
+- **API 规范化与告警清零**：引入强类型 `SkuTask`、统一 `automatic.run()` 与 CLI 默认参数、清零全部 316 条 Pillow 13 `DeprecationWarning`、移除孤儿模块 `bright_aluminum.py` 与不可达死分支及同包 `importlib` 重载。
+- **可读性与架构文档**：将 637 行 `stage_processing.process_stages()` 拆解为 `_StageContext` 与 8 个职责清晰的阶段函数，新增 [ARCHITECTURE.md](ARCHITECTURE.md)，并经 AST 100% 等价校验展开 18 个核心模块中的 660 处分号压缩语句。
+
+验证：三套自动化测试共 **1,387 项通过、0 失败、0 告警**（3 项跳过）；三机型（iPhone 17 / 17 Pro / 17 Pro Max）各 20 台共 60 台实拍全流程回归 **60/60 Post-QA PASS**（重构前后 Pro Max 120/120 PNG 逐字节 SHA-256 一致），17/17 台深蓝底面及全链路端到端暗晕专项复测全部 PASS。
+
 ## 六面工坊 0.2.7 — 2026-12-01
 
 产品版本 **0.2.7**，处理引擎与插件版本 **1.6.7**。

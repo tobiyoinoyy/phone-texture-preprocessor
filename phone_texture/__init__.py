@@ -1,4 +1,4 @@
-__version__ = "1.6.7"
+__version__ = "1.6.8"
 
 # Browser product version; the shared processing engine keeps its own version.
-__app_version__ = "0.2.7"
+__app_version__ = "0.2.8"
