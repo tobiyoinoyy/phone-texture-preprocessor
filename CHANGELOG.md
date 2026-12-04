@@ -1,5 +1,23 @@
 # 更新记录
 
+## 六面工坊 0.2.9 — 2026-12-04
+
+产品版本 **0.2.9**，处理引擎与插件版本 **1.6.9**。
+
+### 后台运行配置扩展至 120 项参数 + 4 色系分层覆写（`phone-texture-config/v1`）
+- **自动色系分桶与 `color_overrides` 分层覆写（`phone_texture/color_family.py`）**：纯源图 Lab 分位数自动将每台手机归入 `dark_anodized` / `high_key_silver` / `warm_saturated` / `pastel_or_mid` 四类物理色系（Pro/ProMax 与标准版均写入阶段报告），后台支持针对单一色系独立覆写 `lighting` / `seams` / `iphone17` 参数子集，彻底解决「深蓝提亮误伤银色」的互斥调参痛点。
+- **高价值硬编码参数全面开放**：
+  - **背面镜头对齐与底面校正边界**：新增 `geometry.back_lens_registration_enabled`、`geometry.back_lens_max_shift_px`（默认 `8.0`，可调 `2.0~24.0`）、`geometry.bottom_max_stretch_ratio`、`geometry.bottom_max_port_width_delta`。
+  - **按面独立调光与背面步长门禁**：新增 `lighting.face_strength_scale`（6 面独立系数，与全局 `strength_scale` 相乘）、`lighting.rear_upper_join_max_step_L`（默认 `1.25`，可调 `0.8~3.0`）。
+  - **UV 接缝带宽与平滑度**：新增 `seams.width_units`、`seams.sigma`、`seams.guard_pixels`（默认 `null` 沿用机型最优值）。
+  - **标准版 iPhone 17 专属配置段 `iphone17`**：新增 `camera_center_tolerance`、`endcap_mid_body_quantile`、`endcap_lift_strength`，三机型后台控制粒度拉齐。
+
+### 算法拓展（默认保持零行为偏移，可后台一键启用）
+- **背面边框暗斑四边巡检（`rear_rim_spots.correct_sides`）**：新增 `lighting.rear_rim_spots_sides`（默认 `["top"]`，支持 `top/bottom/left/right` 任意组合）与 `lighting.rear_rim_spots_min_delta_L`（默认 `2.3`）。
+- **抠图半透明边沿去泛白（`auto_geometry.decontaminate_alpha_fringe`）**：新增 `geometry.alpha_edge_decontaminate_enabled`（默认 `false`）与 `alpha_edge_decontaminate_strength`（默认 `0.75`），仅清理 `0 < alpha < 240` 灯箱白边，Alpha 通道与不透明像素 100% 逐字节不变。
+
+验证：三套自动化测试共 **1,392 项通过、0 失败、0 告警**（3 项跳过）；三机型 60 台实拍色系分桶 **60/60 全中**；默认配置端到端产出与 `v0.2.8` **6/6 PNG 逐字节 SHA-256 一致**，`color_overrides`、`back_lens_max_shift_px`、`rear_upper_join_max_step_L` 与边缘去泛白实拍探针全部通过。
+
 ## 六面工坊 0.2.8 — 2026-12-03
 
 产品版本 **0.2.8**，处理引擎与插件版本 **1.6.8**。
