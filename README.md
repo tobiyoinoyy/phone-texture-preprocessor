@@ -22,7 +22,7 @@ phone-texture web --home "$HOME/Documents/六面工坊"
 
 可选：执行 `python scripts/package_browser.py "$HOME/Documents/六面工坊"` 创建本机双击启动器。它复用当前源码与环境，并非独立安装包。无需安装 Codex 或 Agent。
 
-[浏览器使用说明](docs/browser-app.md) · [0.2.9 更新记录](CHANGELOG.md)
+[浏览器使用说明](docs/browser-app.md) · [0.2.9 更新记录](CHANGELOG.md) · [后台配置参数索引（120 项）](docs/runtime-config-index.md)
 
 六面工坊使用独立产品版本 **0.2.9**；同库处理引擎与 Codex 插件版本为 **1.6.9**。发布包不包含原始照片、业务模型、运行记录或模型权重；包含运行所需的方向特征库、固定 UV 接缝配置及测试夹具。结果仍需检查裁切、材质与所用模型的匹配效果。
 
