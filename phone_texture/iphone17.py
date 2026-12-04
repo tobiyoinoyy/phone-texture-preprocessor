@@ -100,6 +100,13 @@ def geometry_face(matte, raw, face, capture):
     paper = None if face == 'bottom' else paper_mask(image, face)[0]
     image, trim = trim_visible_canvas(image, paper)
     evidence['visible_canvas_trim'] = trim
+    from .runtime_config import get_active_config
+    gcfg = get_active_config()['geometry']
+    if bool(gcfg['alpha_edge_decontaminate_enabled']):
+        from .auto_geometry import decontaminate_alpha_fringe
+        image, decontam_proof = decontaminate_alpha_fringe(
+            image, strength=float(gcfg['alpha_edge_decontaminate_strength']))
+        evidence['alpha_edge_decontamination'] = decontam_proof
     return image, evidence
 
 
@@ -155,109 +162,117 @@ def run(source, work=None, output=None, *, single_name='SKU_01', device='auto', 
                   status='failed', model_uv_verified=False)
     try:
         files = geometry(source, work/'work', single_name, device, cpu_threads)
-        from .iphone17_structure import propose,apply as align
-        from .iphone17_port import mapping as port_mapping,apply as port_apply,verify_export
-        from .iphone17_review import side_material
-        warnings = []
-        def keep_position(face, feature, exc):
-            warnings.append(dict(face=face, code=feature+'_position_retained',
-                                 message=('天线' if feature=='antenna' else '按键')+'保留实拍位置',
-                                 error=str(exc)))
-        structure = {}
-        materials = {}
-        try:
-            structure = propose(files)
-        except ValueError:
-            for side in ('left','right'):
-                try:
-                    structure.update(propose(files, sides=(side,)))
-                except ValueError as exc:
-                    keep_position(side,'antenna',exc)
-                    materials.update(side_material(files[side],side))
-        materials.update(structure)
-        w.save(work/'structure-proposal.json',structure)
-        port_map,port_proof=port_mapping(Image.open(files['bottom']))
-        w.save(work/'port-registration.json',port_proof)
-        np.save(work/'bottom-source-x.npy',port_map)
-        light=work/('lighting-'+str(time.time_ns()))
-        light.mkdir()
-        lighting_checks={}
-        for face in pipeline.FACES:
-            print('lighting: '+face,flush=True)
-            check = light_face(files[face], face, work, light, materials)
-            for message in check.get('material_notes',[]):
-                warnings.append(dict(code='native_feature_lighting',face=face,message=message))
-            lighting_checks[face]=check
-            w.save(work/'lighting-checks.json',lighting_checks)
-        staged=work/'final-candidates'/single_name
-        staged.mkdir(parents=True,exist_ok=True)
-        structural={}
-        frame_alignment={'bottom':port_map}
-        face_stages={face:'lighting' for face in pipeline.FACES}
-        for face in pipeline.FACES:
-            print('structure: '+face,flush=True)
-            im=Image.open(light/(face+'.png')).convert('RGBA')
-            if face in ('left','right'):
-                structural[face]={'antenna_position':'retained'}
-                if face in structure:
+        from .color_family import classify_back_image
+        from .runtime_config import get_active_config, resolve_for_color_family, use_config
+        color_info = classify_back_image(files['back'])
+        effective_cfg, applied_override = resolve_for_color_family(
+            get_active_config(), color_info['family'])
+        report['color_family'] = color_info
+        report['applied_color_override'] = applied_override
+        with (use_config(effective_cfg) if applied_override else contextlib.nullcontext()):
+            from .iphone17_structure import propose,apply as align
+            from .iphone17_port import mapping as port_mapping,apply as port_apply,verify_export
+            from .iphone17_review import side_material
+            warnings = []
+            def keep_position(face, feature, exc):
+                warnings.append(dict(face=face, code=feature+'_position_retained',
+                                     message=('天线' if feature=='antenna' else '按键')+'保留实拍位置',
+                                     error=str(exc)))
+            structure = {}
+            materials = {}
+            try:
+                structure = propose(files)
+            except ValueError:
+                for side in ('left','right'):
                     try:
-                        im,structural[face]=align(im,structure[face])
+                        structure.update(propose(files, sides=(side,)))
                     except ValueError as exc:
-                        keep_position(face,'antenna',exc)
+                        keep_position(side,'antenna',exc)
+                        materials.update(side_material(files[side],side))
+            materials.update(structure)
+            w.save(work/'structure-proposal.json',structure)
+            port_map,port_proof=port_mapping(Image.open(files['bottom']))
+            w.save(work/'port-registration.json',port_proof)
+            np.save(work/'bottom-source-x.npy',port_map)
+            light=work/('lighting-'+str(time.time_ns()))
+            light.mkdir()
+            lighting_checks={}
+            for face in pipeline.FACES:
+                print('lighting: '+face,flush=True)
+                check = light_face(files[face], face, work, light, materials)
+                for message in check.get('material_notes',[]):
+                    warnings.append(dict(code='native_feature_lighting',face=face,message=message))
+                lighting_checks[face]=check
+                w.save(work/'lighting-checks.json',lighting_checks)
+            staged=work/'final-candidates'/single_name
+            staged.mkdir(parents=True,exist_ok=True)
+            structural={}
+            frame_alignment={'bottom':port_map}
+            face_stages={face:'lighting' for face in pipeline.FACES}
+            for face in pipeline.FACES:
+                print('structure: '+face,flush=True)
+                im=Image.open(light/(face+'.png')).convert('RGBA')
+                if face in ('left','right'):
+                    structural[face]={'antenna_position':'retained'}
+                    if face in structure:
+                        try:
+                            im,structural[face]=align(im,structure[face])
+                        except ValueError as exc:
+                            keep_position(face,'antenna',exc)
+                        else:
+                            frame_alignment[face]=(structure[face],structural[face])
+                            face_stages[face]='antenna'
+                    from .iphone17_buttons import SourceEvidenceError,propose as button_propose,apply as button_apply
+                    button_dir=work/'button-inputs'
+                    button_dir.mkdir(exist_ok=True)
+                    button_input=button_dir/(face+'.png')
+                    im.save(button_input)
+                    try:
+                        button_spec=button_propose(files['back'],button_input,face,work/'work/geometry-records/report.json')
+                        w.save(work/(face+'-button-proposal.json'),button_spec)
+                        im,structural[face]['button_alignment']=button_apply(im,button_spec)
+                    except SourceEvidenceError:
+                        raise
+                    except ValueError as exc:
+                        keep_position(face,'button',exc)
+                        structural[face]['button_position']='retained'
                     else:
-                        frame_alignment[face]=(structure[face],structural[face])
-                        face_stages[face]='antenna'
-                from .iphone17_buttons import SourceEvidenceError,propose as button_propose,apply as button_apply
-                button_dir=work/'button-inputs'
-                button_dir.mkdir(exist_ok=True)
-                button_input=button_dir/(face+'.png')
-                im.save(button_input)
-                try:
-                    button_spec=button_propose(files['back'],button_input,face,work/'work/geometry-records/report.json')
-                    w.save(work/(face+'-button-proposal.json'),button_spec)
-                    im,structural[face]['button_alignment']=button_apply(im,button_spec)
-                except SourceEvidenceError:
-                    raise
-                except ValueError as exc:
-                    keep_position(face,'button',exc)
-                    structural[face]['button_position']='retained'
+                        face_stages[face]='antenna_and_buttons' if face in frame_alignment else 'buttons'
+                elif face=='bottom':
+                    im=port_apply(im,port_map)
+                    face_stages[face]='bottom_registration'
+                    structural[face]=port_proof
                 else:
-                    face_stages[face]='antenna_and_buttons' if face in frame_alignment else 'buttons'
-            elif face=='bottom':
-                im=port_apply(im,port_map)
-                face_stages[face]='bottom_registration'
-                structural[face]=port_proof
-            else:
-                shutil.copy2(light/(face+'.png'),staged/(face+'.png'))
-                continue
-            im.save(staged/(face+'.png'))
-        w.save(work/'structure-checks.json',structural)
-        from .iphone17_model_finish import finish_frames
-        from .iphone17_back_finish import finish_back
-        baseline={face:staged/(face+'.png') for face in pipeline.FACES}
-        finish_dir=work/('model-finish-'+str(time.time_ns()))
-        finished=finish_dir/'candidates'/single_name
-        frame_finish=finish_frames(baseline,work,finished,finish_dir/'records',
-                                   review_alignment=frame_alignment if len(frame_alignment)<3 else None)
-        verify_export(finished/'bottom.png',port_proof)
-        w.save(work/'structure-checks.json',structural)
-        w.save(work/'port-registration.json',port_proof)
-        aligned_camera,camera_finish=finish_back(Image.open(baseline['back']))
-        aligned_camera.save(finished/'back.png')
-        camera_finish['output_sha256']=w.sha(finished/'back.png')
-        shutil.copy2(baseline['front'],finished/'front.png')
-        staged=finished
-        final={face:staged/(face+'.png') for face in pipeline.FACES}
-        report.update(model_frame_finish=frame_finish,model_camera_registration=camera_finish)
-        pipeline.overview({single_name:files},{single_name:final},work/'overview.png',faces=pipeline.FACES)
-        manifest=w.read(work/'work/intake.json')
-        w.check_sources(manifest)
-        report.update(status='processed_needs_visual_review',processed=1,six_faces_processed=True,
-            face_processing=face_stages,item_effect_warnings=warnings,lighting_checks=lighting_checks,structure_checks=structural,source_hashes_unchanged=True,
-            candidate=str(staged),final_sha256={f:w.sha(p) for f,p in final.items()})
-        report['lighting_directory']=str(light)
-        report['implementation_sha256']={str(p.relative_to(Path(__file__).parent)):w.sha(p)
-            for p in sorted(Path(__file__).parent.glob('iphone17*.py'))}
+                    shutil.copy2(light/(face+'.png'),staged/(face+'.png'))
+                    continue
+                im.save(staged/(face+'.png'))
+            w.save(work/'structure-checks.json',structural)
+            from .iphone17_model_finish import finish_frames
+            from .iphone17_back_finish import finish_back
+            baseline={face:staged/(face+'.png') for face in pipeline.FACES}
+            finish_dir=work/('model-finish-'+str(time.time_ns()))
+            finished=finish_dir/'candidates'/single_name
+            frame_finish=finish_frames(baseline,work,finished,finish_dir/'records',
+                                       review_alignment=frame_alignment if len(frame_alignment)<3 else None)
+            verify_export(finished/'bottom.png',port_proof)
+            w.save(work/'structure-checks.json',structural)
+            w.save(work/'port-registration.json',port_proof)
+            aligned_camera,camera_finish=finish_back(Image.open(baseline['back']))
+            aligned_camera.save(finished/'back.png')
+            camera_finish['output_sha256']=w.sha(finished/'back.png')
+            shutil.copy2(baseline['front'],finished/'front.png')
+            staged=finished
+            final={face:staged/(face+'.png') for face in pipeline.FACES}
+            report.update(model_frame_finish=frame_finish,model_camera_registration=camera_finish)
+            pipeline.overview({single_name:files},{single_name:final},work/'overview.png',faces=pipeline.FACES)
+            manifest=w.read(work/'work/intake.json')
+            w.check_sources(manifest)
+            report.update(status='processed_needs_visual_review',processed=1,six_faces_processed=True,
+                face_processing=face_stages,item_effect_warnings=warnings,lighting_checks=lighting_checks,structure_checks=structural,source_hashes_unchanged=True,
+                candidate=str(staged),final_sha256={f:w.sha(p) for f,p in final.items()})
+            report['lighting_directory']=str(light)
+            report['implementation_sha256']={str(p.relative_to(Path(__file__).parent)):w.sha(p)
+                for p in sorted(Path(__file__).parent.glob('iphone17*.py'))}
     except Exception as exc:
         report.update(error=str(exc), traceback=traceback.format_exc())
     report['seconds'] = time.perf_counter()-start

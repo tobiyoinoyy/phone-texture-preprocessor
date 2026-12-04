@@ -41,6 +41,43 @@ def trim_visible_canvas(image, paper=None):
         body_pixels_lost=0,paper_pixels_lost=0,retained_rgba_unchanged=True,resampled=False)
 
 
+def decontaminate_alpha_fringe(image, strength=0.75, *, max_distance_px=6.0):
+    """Reduce lightbox background color bleed on semi-transparent cutout borders.
+
+    Only modifies RGB of semi-transparent edge pixels (``0 < alpha < 240`` within
+    ``max_distance_px`` of an opaque foreground pixel) by smoothly blending toward
+    the nearest opaque foreground RGB weighted by ``strength * (1 - alpha/240)``.
+    Alpha and all opaque foreground pixels (``alpha >= 240``) remain byte-identical.
+    """
+    strength = float(strength)
+    a = np.array(image.convert('RGBA'), copy=True)
+    alpha = a[..., 3]
+    opaque = alpha >= 240
+    fringe = (alpha > 0) & ~opaque
+    if strength <= 0.0 or not fringe.any() or not opaque.any():
+        return image, dict(applied=False, strength=strength, fringe_pixels=0, alpha_changed_pixels=0)
+    dist, (iy, ix) = ndimage.distance_transform_edt(~opaque, return_indices=True)
+    active = fringe & (dist <= float(max_distance_px))
+    if not active.any():
+        return image, dict(applied=False, strength=strength, fringe_pixels=0, alpha_changed_pixels=0)
+    fg_rgb = a[iy[active], ix[active], :3].astype(np.float32)
+    cur_rgb = a[active, :3].astype(np.float32)
+    weight = np.clip(strength * (1.0 - alpha[active].astype(np.float32) / 240.0), 0.0, 1.0)[:, None]
+    cleaned = np.rint(np.clip(cur_rgb + weight * (fg_rgb - cur_rgb), 0.0, 255.0)).astype(np.uint8)
+    changed = int(np.count_nonzero(np.any(cleaned != a[active, :3], axis=1)))
+    a[active, :3] = cleaned
+    return Image.fromarray(a), dict(
+        applied=True,
+        method='nearest_opaque_foreground_rgb_ramp_v1',
+        strength=strength,
+        max_distance_px=float(max_distance_px),
+        fringe_pixels=int(active.sum()),
+        changed_pixels=changed,
+        alpha_changed_pixels=0,
+        opaque_changed_pixels=0,
+    )
+
+
 def consensus_line(x,y,tolerance,max_slope,min_fraction=.6):
     """Bounded-residual source-point consensus, with explicit outlier support."""
     x=np.asarray(x,float)

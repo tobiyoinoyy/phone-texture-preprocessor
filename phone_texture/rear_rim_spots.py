@@ -1,13 +1,13 @@
-"""Share the illumination of the upper rear metal rail across compact spot halos."""
+"""Share the illumination of rear perimeter metal rails across compact spot halos."""
 import cv2
 import numpy as np
 from scipy import ndimage as ndi
 
 
-def correct(source, lit, metal, alpha, plateau_top=None):
+def correct(source, lit, metal, alpha, plateau_top=None, *, min_extra_dark_L=2.3, band_fraction=0.045):
     """Return an in-gamut candidate target (bounded by the caller) for supported spots."""
     h, w = metal.shape
-    height = min(h, round(h * .045))
+    height = min(h, round(h * float(band_fraction)))
     if plateau_top is not None:
         height = min(height, int(plateau_top) - max(4, round(w * .006)))
     report = dict(spots=0, pixels=0)
@@ -40,7 +40,7 @@ def correct(source, lit, metal, alpha, plateau_top=None):
     raw_detail = src - raw_ref
     extra_dark = (raw_detail - (dst - lit_ref))[..., 0]
     extra_dark = ndi.gaussian_filter(extra_dark, 1.2)
-    seeds = valid & (extra_dark > 2.3)
+    seeds = valid & (extra_dark > float(min_extra_dark_L))
     count, labels, stats, _ = cv2.connectedComponentsWithStats(seeds.astype('uint8'), 8)
     islands = np.zeros(scope.shape, bool)
     for index in range(1, count):
@@ -68,3 +68,57 @@ def correct(source, lit, metal, alpha, plateau_top=None):
     proposal = dst[active] + weight[active, None] * (target[active] - dst[active])
     report['pixels'] = int(active.sum())
     return (active, proposal), report
+
+
+_ROT_K = {'top': 0, 'right': 1, 'bottom': 2, 'left': 3}
+
+
+def correct_sides(source, lit, metal, alpha, *, sides=('top',), plateau_top=None, min_extra_dark_L=2.3):
+    """Run ``correct`` across one or more rear perimeter sides (top/bottom/left/right).
+
+    Returns ``((full_active_mask, proposal_values), report)`` in the original
+    image coordinates. Non-top sides reuse the exact same straight-rail witness
+    formulation via lossless 90-degree rotations, with side band depth matched
+    to the narrower canvas axis so inner glass panels are never entered.
+    """
+    h, w = metal.shape
+    work_lit = lit.copy()
+    full_active = np.zeros((h, w), dtype=bool)
+    by_side = {}
+    total_spots = 0
+    for side in sides:
+        if side not in _ROT_K:
+            raise ValueError(f'Unknown rear_rim_spots side: {side!r}')
+        k = _ROT_K[side]
+        s_rot = np.rot90(source, k)
+        l_rot = np.rot90(work_lit, k)
+        m_rot = np.rot90(metal, k)
+        a_rot = np.rot90(alpha, k)
+        # Left/right rails have depth proportional to phone width (same ~4.5% as rear_perimeter).
+        band_frac = 0.045 if side in ('top', 'bottom') else min(0.045, 0.045 * (w / max(1, h)) * 1.15)
+        change, rep = correct(
+            s_rot, l_rot, m_rot, a_rot,
+            plateau_top=(plateau_top if side == 'top' else None),
+            min_extra_dark_L=min_extra_dark_L,
+            band_fraction=band_frac,
+        )
+        by_side[side] = rep
+        total_spots += int(rep['spots'])
+        if change is not None:
+            active_band, proposal_vals = change
+            rot_full_active = np.zeros(m_rot.shape, dtype=bool)
+            rot_full_active[:active_band.shape[0]] = active_band
+            rot_updated = l_rot.copy()
+            rot_updated[:active_band.shape[0]][active_band] = proposal_vals
+            work_lit = np.rot90(rot_updated, -k)
+            full_active |= np.rot90(rot_full_active, -k)
+    report = dict(
+        spots=total_spots,
+        pixels=int(full_active.sum()),
+        sides=list(sides),
+        min_extra_dark_L=float(min_extra_dark_L),
+        by_side=by_side,
+    )
+    if not full_active.any():
+        return None, report
+    return (full_active, work_lit[full_active]), report

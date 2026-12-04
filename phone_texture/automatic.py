@@ -369,6 +369,11 @@ def _run_geometry_phase(task):
                                 tight_paper,_=paper_mask(image,face)
                             analysis_stage='visible_canvas_trim'
                             image,tight_proof=trim_visible_canvas(image,tight_paper)
+                            if bool(geo_cfg['alpha_edge_decontaminate_enabled']):
+                                from .auto_geometry import decontaminate_alpha_fringe
+                                image, decontam_proof = decontaminate_alpha_fringe(
+                                    image, strength=float(geo_cfg['alpha_edge_decontaminate_strength']))
+                                evidence['alpha_edge_decontamination'] = decontam_proof
                         except Exception as error:
                             fallback_valid = False
                             if (isinstance(error, ValueError) and analysis_stage=='geometry'

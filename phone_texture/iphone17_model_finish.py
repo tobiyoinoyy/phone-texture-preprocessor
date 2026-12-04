@@ -94,7 +94,7 @@ def _current_seam_readings(files, chains, masks, sigma):
             after_p95_deltaE76=float(np.quantile(delta,.95)),after_mean_deltaE76=float(delta.mean())))
     return readings
 
-def _sample_mid_body_lightness(lab, mask, alpha, along, across, distance, length, thickness, face):
+def _sample_mid_body_lightness(lab, mask, alpha, along, across, distance, length, thickness, face, quantile=0.45):
     """Sample uniform mid-body metal inward of the studio lamp highlight shoulder."""
     opaque = mask & (alpha >= 240) & (across > .25 * thickness) & (across < .75 * thickness)
     max_d = min(4.2, .46 * length / max(1, thickness))
@@ -107,8 +107,8 @@ def _sample_mid_body_lightness(lab, mask, alpha, along, across, distance, length
             sub = lab[..., 0][fallback & half]
         if len(sub) < 60:
             raise ValueError('Insufficient plain metal beside frame end: ' + face)
-        # Lower-median quantile (p45) resists residual shoulder specular peaks.
-        vals.append(float(np.quantile(sub, .45)))
+        # Lower-median quantile (default p45) resists residual shoulder specular peaks.
+        vals.append(float(np.quantile(sub, float(quantile))))
     return vals
 
 
@@ -133,8 +133,11 @@ def _robust_end_low(L, fit, active, face):
     return broad + (low2 - broad) * ease((den2 - .015) / .085)
 
 
-def _apply_end_lift(a, lab, mask, distance, target, face_mid, face):
+def _apply_end_lift(a, lab, mask, distance, target, face_mid, face, strength=0.90):
     """Apply smooth cross-antenna end-cap lightness correction with gamut safety."""
+    strength = float(strength)
+    if strength <= 0.0:
+        return a.copy()
     fit = mask & (a[..., 3] >= 240)
     # Taper gently across the antenna shoulder so mid-body and endcap never form a cliff.
     blend = ease((1.75 - distance) / 1.15)
@@ -148,7 +151,7 @@ def _apply_end_lift(a, lab, mask, distance, target, face_mid, face):
     dark_t = float(ease((face_mid - 42.0) / 18.0))
     max_lift = 18.0 + 22.0 * dark_t
     corrected = lab.copy()
-    corrected[..., 0] += np.clip((face_target - low) * .90, -24.0, max_lift) * blend
+    corrected[..., 0] += np.clip((face_target - low) * strength, -24.0, max_lift) * blend
     out = a.copy()
     safe, _ = lighting.engine('aluminum').preserve_chroma_in_gamut(corrected[active], lab[active])
     out[active, :3] = lighting.engine('aluminum').lab_to_rgb(safe)
@@ -159,6 +162,12 @@ def _match_frames(files, work, output, records, *, review_alignment=None):
     # Use the same source-bound domains and registration as the approved images.
     # Only terminal metal participates. Buttons, paper, holes and antennas are
     # separated from the blend even where they approach an end.
+    from .runtime_config import get_active_config
+    active_cfg = get_active_config()
+    seam_cfg = active_cfg['seams']
+    i17_cfg = active_cfg['iphone17']
+    mid_q = float(i17_cfg['endcap_mid_body_quantile'])
+    lift_strength = float(i17_cfg['endcap_lift_strength'])
     profile = w.read(PROFILE)
     records.mkdir(parents=True,exist_ok=False)
     helper = lighting.engine('aluminum')
@@ -173,7 +182,7 @@ def _match_frames(files, work, output, records, *, review_alignment=None):
         along,across,length,thickness = (x,y,width,h) if width>h else (y,x,h,width)
         distance = np.minimum(along,length-1-along)/thickness
         lab = helper.rgb_to_lab(a[...,:3])
-        vals = _sample_mid_body_lightness(lab, mask, a[..., 3], along, across, distance, length, thickness, face)
+        vals = _sample_mid_body_lightness(lab, mask, a[..., 3], along, across, distance, length, thickness, face, quantile=mid_q)
         references.extend(vals)
         face_mids[face] = float(np.median(vals))
         arrays[face],masks[face],coords[face] = (a,lab),mask,distance
@@ -194,7 +203,7 @@ def _match_frames(files, work, output, records, *, review_alignment=None):
     for face in FRAMES:
         a,lab = arrays[face]
         mask,distance = masks[face],coords[face]
-        out = _apply_end_lift(a, lab, mask, distance, target, face_mids[face], face)
+        out = _apply_end_lift(a, lab, mask, distance, target, face_mids[face], face, strength=lift_strength)
         src=records/(face+'-ends.png')
         Image.fromarray(out).save(src)
         mp=records/(face+'-metal.png')
@@ -205,13 +214,14 @@ def _match_frames(files, work, output, records, *, review_alignment=None):
     baseline=w.read(PROFILE.with_name('iphone17-frame-baseline.json'))
     w.save(records/'chains.json',dict(chains=resized_chains(baseline,files)))
     w.save(records/'scene.json',{})
-    from .runtime_config import get_active_config
-    seam_cfg = get_active_config()['seams']
     max_p95 = float(seam_cfg['maximum_p95_deltaE76'])
     warn_limit = float(seam_cfg['continuity_warning_limit_deltaE76'])
+    width_units = .18 if seam_cfg.get('width_units') is None else float(seam_cfg['width_units'])
+    sigma = 2 if seam_cfg.get('sigma') is None else float(seam_cfg['sigma'])
+    guard_pixels = 18 if seam_cfg.get('guard_pixels') is None else int(seam_cfg['guard_pixels'])
     job=dict(scene=str(records/'scene.json'),seam_chains=str(records/'chains.json'),views=views,
-             output_dir=str(records/'baseline-frames'),records_dir=str(records/'engine'),width_units=.18,
-             guard_pixels=18,sigma=2,protection_feather=0,max_lab_shift=[28,16,16],
+             output_dir=str(records/'baseline-frames'),records_dir=str(records/'engine'),width_units=width_units,
+             guard_pixels=guard_pixels,sigma=sigma,protection_feather=0,max_lab_shift=[28,16,16],
              minimum_joint_coverage=.98,maximum_p95_deltaE76=max_p95,sampling_refinements=2,
              maximum_correction_step_deltaE76=3.,continuity_retry_sigmas=[2,4,6,8],
              continuity_warning_limit_deltaE76=warn_limit)

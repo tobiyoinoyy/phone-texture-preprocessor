@@ -111,9 +111,12 @@ def run(work, sku, model, output, records, *, model_sha256=None, terminal_source
     max_p95 = float(seam_cfg['maximum_p95_deltaE76'])
     warn_limit = float(seam_cfg['continuity_warning_limit_deltaE76'])
     end_color_enabled = bool(seam_cfg['frame_end_color_enabled'])
+    width_units = .20 if seam_cfg.get('width_units') is None else float(seam_cfg['width_units'])
+    sigma = 4 if seam_cfg.get('sigma') is None else float(seam_cfg['sigma'])
+    guard_pixels = 18 if seam_cfg.get('guard_pixels') is None else int(seam_cfg['guard_pixels'])
     job = dict(scene=str(records/'scene.json'), seam_chains=str(chains_path),
         views=views, output_dir=str(records/'matched-frames'), records_dir=str(records/'engine'),
-        width_units=.20, sigma=4, guard_pixels=18, protection_feather=0,
+        width_units=width_units, sigma=sigma, guard_pixels=guard_pixels, protection_feather=0,
         max_lab_shift=[25,15,15], minimum_joint_coverage=.98,
         maximum_p95_deltaE76=max_p95, sampling_refinements=3 if terminal_sources else 2,
         maximum_correction_step_deltaE76=3.0,
@@ -269,6 +272,9 @@ def run_partial(work, sku, model, output, records, selected_files, eligible_face
     max_p95 = float(seam_cfg['maximum_p95_deltaE76'])
     warn_limit = float(seam_cfg['continuity_warning_limit_deltaE76'])
     end_color_enabled = bool(seam_cfg['frame_end_color_enabled'])
+    width_units = .20 if seam_cfg.get('width_units') is None else float(seam_cfg['width_units'])
+    sigma = 4 if seam_cfg.get('sigma') is None else float(seam_cfg['sigma'])
+    guard_pixels = 18 if seam_cfg.get('guard_pixels') is None else int(seam_cfg['guard_pixels'])
     matched_chains = []
     matched_faces = set()
     if active_chains:
@@ -279,7 +285,7 @@ def run_partial(work, sku, model, output, records, selected_files, eligible_face
         job = dict(scene=str(records / 'scene.json'), seam_chains=str(chains_path),
             views={f: views[f] for f in chain_faces},
             output_dir=str(matched_dir), records_dir=str(records / 'engine'),
-            width_units=.20, sigma=4, guard_pixels=18, protection_feather=0,
+            width_units=width_units, sigma=sigma, guard_pixels=guard_pixels, protection_feather=0,
             max_lab_shift=[25, 15, 15], minimum_joint_coverage=.98,
             maximum_p95_deltaE76=max_p95, sampling_refinements=3 if terminal_sources else 2,
             maximum_correction_step_deltaE76=3.0,
@@ -304,7 +310,7 @@ def run_partial(work, sku, model, output, records, selected_files, eligible_face
              for f, v in views.items()}
     if end_color_enabled:
         end_color = finish_end_color(matched_dir, output, records / 'end-color', masks, matched_chains,
-                                     sigma=4, width_units=.20, partial=True)
+                                     sigma=sigma, width_units=width_units, partial=True)
     else:
         output.mkdir(parents=True, exist_ok=True)
         for face in resolved_faces:

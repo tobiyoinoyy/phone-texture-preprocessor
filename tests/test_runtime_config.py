@@ -425,3 +425,195 @@ def test_bright_chip_halo_guard_config_validation_and_propagation(tmp_path):
     assert dom_on['gamut_continuity_bright_chip_contrast_L'] == pytest.approx(24.0)
 
 
+def test_v029_config_extensions_validation_schema_and_color_overrides():
+    # Reject invalid values fail-closed
+    with pytest.raises(ValueError, match='back_lens_max_shift_px'):
+        rc.validate_config({'geometry': {'back_lens_max_shift_px': 50.0}})
+    with pytest.raises(ValueError, match='bottom_max_stretch_ratio'):
+        rc.validate_config({'geometry': {'bottom_max_stretch_ratio': 1.05}})
+    with pytest.raises(ValueError, match='face_strength_scale'):
+        rc.validate_config({'lighting': {'face_strength_scale': {'middle': 0.9}}})
+    with pytest.raises(ValueError, match='face_strength_scale'):
+        rc.validate_config({'lighting': {'face_strength_scale': {'back': 2.0}}})
+    with pytest.raises(ValueError, match='rear_rim_spots_sides'):
+        rc.validate_config({'lighting': {'rear_rim_spots_sides': ['top', 'top']}})
+    with pytest.raises(ValueError, match='rear_rim_spots_sides'):
+        rc.validate_config({'lighting': {'rear_rim_spots_sides': []}})
+    with pytest.raises(ValueError, match='width_units'):
+        rc.validate_config({'seams': {'width_units': 0.9}})
+    with pytest.raises(ValueError, match='Unknown iphone17 key'):
+        rc.validate_config({'iphone17': {'bad': 1}})
+    with pytest.raises(ValueError, match='color_overrides family'):
+        rc.validate_config({'color_overrides': {'neon_green': {'lighting': {'strength_scale': 0.9}}}})
+    with pytest.raises(ValueError, match='Unsupported section'):
+        rc.validate_config({'color_overrides': {'dark_anodized': {'pipeline': {'jobs': 2}}}})
+
+    # Full valid round-trip + color_overrides resolution
+    cfg = rc.validate_config({
+        'geometry': {
+            'back_lens_registration_enabled': False,
+            'back_lens_max_shift_px': 14.0,
+            'bottom_max_stretch_ratio': 1.55,
+            'bottom_max_port_width_delta': 0.25,
+            'alpha_edge_decontaminate_enabled': True,
+            'alpha_edge_decontaminate_strength': 0.8,
+        },
+        'lighting': {
+            'strength_scale': 0.95,
+            'face_strength_scale': {'back': 0.9},
+            'rear_upper_join_max_step_L': 2.0,
+            'rear_rim_spots_sides': ['top', 'bottom', 'left', 'right'],
+            'rear_rim_spots_min_delta_L': 1.8,
+        },
+        'seams': {
+            'width_units': 0.24,
+            'sigma': 3.5,
+            'guard_pixels': 14,
+        },
+        'iphone17': {
+            'camera_center_tolerance': 0.40,
+            'endcap_mid_body_quantile': 0.40,
+            'endcap_lift_strength': 0.75,
+        },
+        'color_overrides': {
+            'dark_anodized': {
+                'lighting': {'strength_scale': 1.08, 'face_strength_scale': {'bottom': 1.05}},
+                'seams': {'maximum_p95_deltaE76': 2.5},
+            },
+            'high_key_silver': {
+                'lighting': {'high_key_max_effective_darken_L': 2.4},
+            },
+        },
+    })
+    diff = rc.diff_from_defaults(cfg)
+    assert set(diff.keys()) == {'geometry', 'lighting', 'seams', 'iphone17', 'color_overrides'}
+
+    eff_dark, applied_dark = rc.resolve_for_color_family(cfg, 'dark_anodized')
+    assert applied_dark['lighting']['strength_scale'] == pytest.approx(1.08)
+    assert eff_dark['lighting']['strength_scale'] == pytest.approx(1.08)
+    # face_strength_scale merges cleanly instead of discarding base 'back'
+    assert eff_dark['lighting']['face_strength_scale'] == {'back': 0.9, 'bottom': 1.05}
+    assert eff_dark['seams']['maximum_p95_deltaE76'] == pytest.approx(2.5)
+    # Unmatched color family returns unchanged cfg and empty override dict
+    eff_pastel, applied_pastel = rc.resolve_for_color_family(cfg, 'pastel_or_mid')
+    assert applied_pastel == {}
+    assert eff_pastel['lighting']['strength_scale'] == pytest.approx(0.95)
+
+
+def test_color_family_classifier_distinguishes_all_four_buckets():
+    from phone_texture.color_family import classify_back_image
+
+    def _solid(rgb):
+        arr = np.full((120, 80, 4), [*rgb, 255], dtype=np.uint8)
+        return classify_back_image(arr)['family']
+
+    assert _solid((48, 62, 86)) == 'dark_anodized'      # Deep Blue
+    assert _solid((52, 54, 62)) == 'dark_anodized'      # Black iPhone 17
+    assert _solid((220, 224, 232)) == 'high_key_silver' # Cool-studio Silver
+    assert _solid((240, 240, 242)) == 'high_key_silver' # White iPhone 17
+    assert _solid((232, 136, 76)) == 'warm_saturated'   # Cosmic Orange
+    assert _solid((196, 206, 184)) == 'pastel_or_mid'   # Sage Green
+    assert _solid((158, 192, 232)) == 'pastel_or_mid'   # Mist Blue
+    assert _solid((216, 200, 226)) == 'pastel_or_mid'   # Lavender
+
+
+def test_live_wiring_face_strength_back_lens_bottom_bounds_and_iphone17(tmp_path):
+    from phone_texture import back_canvas, bottom_alignment, iphone17_model_finish
+
+    # 1. Per-face strength multiplier composes cleanly with global strength_scale
+    dummy_job = {
+        'color_mode': 'source_lightness',
+        'defaults': {'max_lab_shift': [35, 0, 0]},
+        'views': [{'name': 'back', 'domains': [{'name': 'main_surface', 'strength': [0.80, 0, 0]}]}],
+    }
+    with rc.use_config({
+        'lighting': {
+            'strength_scale': 0.90,
+            'face_strength_scale': {'back': 0.75, 'top': 1.1},
+            'rear_rim_spots_sides': ['top', 'bottom'],
+            'rear_rim_spots_min_delta_L': 1.9,
+        }
+    }):
+        mod, _ = shadow_lift_profile.apply(dummy_job, 'back', tmp_path, profile='baseline')
+    # 0.80 * 0.90 * 0.75 = 0.54
+    assert mod['views'][0]['domains'][0]['strength'][0] == pytest.approx(0.54, abs=1e-4)
+    assert mod['views'][0]['rear_rim_spots_sides'] == ['top', 'bottom']
+    assert mod['views'][0]['rear_rim_spots_min_delta_L'] == pytest.approx(1.9)
+
+    # 2. back_lens_registration_enabled=False skips register() cleanly
+    src_back = tmp_path / 'back.png'
+    dst_back = tmp_path / 'back_std.png'
+    Image.new('RGBA', (1000, 2080), (60, 75, 100, 255)).save(src_back)
+    with rc.use_config({'geometry': {'back_lens_registration_enabled': False}}):
+        rep = back_canvas.standardize(src_back, dst_back, 'iphone17pro')
+    assert rep['lens_registration']['reason'] == 'disabled_by_config'
+    assert rep['lens_registration']['verified'] is True
+
+    # 3. bottom_max_stretch_ratio and bottom_max_port_width_delta gate validate_transform
+    h, w = 80, 300
+    img = np.full((h, w, 4), [60, 75, 100, 255], dtype=np.uint8)
+    mx = np.broadcast_to(np.arange(w, dtype=np.float32), (h, w)).copy()
+    # Default rejects port_width_change_fraction=0.25 (>0.20), relaxed 0.30 accepts it
+    with pytest.raises(bottom_alignment.Rejected, match='port_shape_change_too_large'):
+        bottom_alignment.validate_transform(img, img, mx, {'port_width_change_fraction': 0.25})
+    with rc.use_config({'geometry': {'bottom_max_port_width_delta': 0.30}}):
+        val = bottom_alignment.validate_transform(img, img, mx, {'port_width_change_fraction': 0.25})
+    assert val['canvas_unchanged'] is True
+
+    # 4. iPhone 17 endcap_lift_strength=0.0 returns untouched copy
+    lab = engine('aluminum').rgb_to_lab(img[..., :3])
+    mask = np.ones((h, w), dtype=bool)
+    dist = np.zeros((h, w), dtype=float)
+    out0 = iphone17_model_finish._apply_end_lift(img, lab, mask, dist, 60.0, 50.0, 'top', strength=0.0)
+    assert np.array_equal(out0, img)
+
+
+def test_rear_rim_spots_correct_sides_handles_bottom_and_left_rails():
+    from phone_texture import rear_rim_spots
+
+    h, w = 400, 240
+    source = np.full((h, w, 3), [55.0, 0.0, 0.0], dtype=float)
+    lit = np.full((h, w, 3), [65.0, 0.0, 0.0], dtype=float)
+    # Place an amplified dark spot on the BOTTOM rim (y=386..393, x=116..124)
+    source[386:393, 116:124, 0] = 51.0  # -4 L raw pit
+    lit[386:393, 116:124, 0] = 54.0     # extra_dark = (-4) - (-11) = +7 L > 2.3 L
+    metal = np.ones((h, w), dtype=bool)
+    alpha = np.full((h, w), 255, dtype=np.uint8)
+
+    # Top-only misses bottom spot completely
+    ch_top, rep_top = rear_rim_spots.correct_sides(source, lit, metal, alpha, sides=('top',))
+    assert ch_top is None and rep_top['spots'] == 0
+
+    # Enabling bottom catches and lifts the bottom rim spot cleanly
+    ch_both, rep_both = rear_rim_spots.correct_sides(source, lit, metal, alpha, sides=('top', 'bottom'))
+    assert ch_both is not None
+    assert rep_both['spots'] >= 1
+    assert rep_both['by_side']['bottom']['spots'] >= 1
+    active, vals = ch_both
+    assert active[389, 120]
+    assert float(vals[:, 0].max()) > 58.0
+
+
+def test_alpha_edge_decontaminate_cleans_fringe_without_touching_opaque_or_alpha():
+    from phone_texture.auto_geometry import decontaminate_alpha_fringe
+
+    arr = np.zeros((40, 40, 4), dtype=np.uint8)
+    # Dark-blue opaque body interior
+    arr[8:32, 8:32] = [40, 55, 85, 255]
+    # 2px semi-transparent border heavily contaminated by white studio lightbox RGB=(235,235,235)
+    arr[6:8, 8:32] = [235, 235, 235, 60]
+    arr[32:34, 8:32] = [235, 235, 235, 120]
+
+    im = Image.fromarray(arr)
+    cleaned_im, proof = decontaminate_alpha_fringe(im, strength=0.8)
+    out = np.asarray(cleaned_im)
+    assert proof['applied'] is True
+    assert proof['alpha_changed_pixels'] == 0
+    assert np.array_equal(out[..., 3], arr[..., 3])
+    assert np.array_equal(out[8:32, 8:32], arr[8:32, 8:32])
+    # Semi-transparent white fringe moved dramatically toward dark-blue foreground
+    assert int(out[7, 20, 0]) < 130
+    assert int(out[32, 20, 0]) < 170
+
+
+

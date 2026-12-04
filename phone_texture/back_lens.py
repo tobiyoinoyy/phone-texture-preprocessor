@@ -217,12 +217,15 @@ def _plateau_clearance(a, roi, *, plateau_source=None):
     raise last_error
 
 
-def register(a, model, *, plateau_source=None):
+def register(a, model, *, plateau_source=None, max_shift_px=None):
     """Register the three photographed glass centres on their model-specific canvas."""
+    from .runtime_config import get_active_config
+    shift_limit = (float(max_shift_px) if max_shift_px is not None
+                   else float(get_active_config()['geometry']['back_lens_max_shift_px']))
     spec = STANDARD.get(model)
     h, width = a.shape[:2]
     proof = dict(method='three_glass_edges_plateau_bounded_v3', model=model,
-                 applied=False, verified=False)
+                 applied=False, verified=False, max_shift_limit_px=shift_limit)
     if spec is None:
         return a, dict(proof, reason='no_standard_for_model')
     target = np.asarray(spec['lenses']) * [width, h]
@@ -235,7 +238,7 @@ def register(a, model, *, plateau_source=None):
     initial = np.linalg.norm(shift, axis=1)
     proof.update(threshold_readings=count, measured=disks[:, :2].tolist(),
                  shift=shift.tolist(), max_shift_px=float(np.abs(shift).max()))
-    if proof['max_shift_px'] > MAX_SHIFT_PX:
+    if proof['max_shift_px'] > shift_limit:
         return a, dict(proof, reason='shift_exceeds_limit')
     if initial.max() <= MIN_SHIFT_PX:
         return a, dict(proof, reason='already_aligned', verified=True, after=disks[:, :2].tolist(),

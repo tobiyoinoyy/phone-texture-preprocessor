@@ -15,13 +15,18 @@ MODEL_KEYS={'iphone17':'iphone17','iphone17pro':'ip17pro','iphone17promax':'ip17
             'ip17pro':'ip17pro','ip17promax':'ip17promax'}
 
 def validate_transform(source,out,mapx,proof):
+    from .runtime_config import get_active_config
+    gcfg = get_active_config()['geometry']
+    max_stretch = float(gcfg['bottom_max_stretch_ratio'])
+    min_stretch = .65 if abs(max_stretch - 1.4) < 1e-6 else round(1.0 / max_stretch, 4)
+    max_port_delta = float(gcfg['bottom_max_port_width_delta'])
     h,w=source.shape[:2]
     unit=w/1030
     if out.shape!=source.shape or out.dtype!=np.uint8:raise Rejected('candidate_format_or_canvas_changed')
     if mapx.shape!=(h,w) or not np.isfinite(mapx).all():raise Rejected('nonfinite_or_invalid_mapping')
     if mapx.min()<0 or mapx.max()>w-1:raise Rejected('sampling_outside_visible_source')
     jac=np.gradient(mapx,axis=1)
-    if jac.min()<.65 or jac.max()>1.4:raise Rejected('fold_or_excessive_local_stretch')
+    if jac.min()<min_stretch or jac.max()>max_stretch:raise Rejected('fold_or_excessive_local_stretch')
     if not np.allclose(mapx,mapx[0:1],rtol=0,atol=0):raise Rejected('unsupported_vertical_variation')
     cap=max(12,int(.6*h))
     identity=np.arange(w,dtype='float32')
@@ -39,7 +44,7 @@ def validate_transform(source,out,mapx,proof):
     if not np.array_equal(*supports):raise Rejected('body_column_support_changed')
     movement=float(abs(bounds[1]-bounds[0])[:,supports[0]].max())
     if movement>int(np.ceil(2*unit)):raise Rejected('body_outline_changed_excessively')
-    if abs(proof.get('port_width_change_fraction',0))>.2:raise Rejected('port_shape_change_too_large')
+    if abs(proof.get('port_width_change_fraction',0))>max_port_delta:raise Rejected('port_shape_change_too_large')
     return dict(canvas_unchanged=True,endcaps_exact=True,source_sampling_in_bounds=True,
         finite_monotone_map=True,minimum_sampling_derivative=float(jac.min()),
         maximum_sampling_derivative=float(jac.max()),max_boundary_move_px=movement,

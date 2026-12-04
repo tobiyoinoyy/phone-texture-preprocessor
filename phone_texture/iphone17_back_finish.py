@@ -23,9 +23,15 @@ def finish_back(image):
     before = top_measure(np.asarray(canvas)[..., 3])
     leveled, edges = normalize_back_edges(canvas)
     top = edges['top']
-    registered, camera = register_camera(leveled, center_tolerance=.30, measure=glass_edges)
     from .runtime_config import get_active_config
-    gcfg = get_active_config()['geometry']
+    active = get_active_config()
+    gcfg = active['geometry']
+    i17cfg = active['iphone17']
+    registered, camera = register_camera(
+        leveled,
+        center_tolerance=float(i17cfg['camera_center_tolerance']),
+        measure=glass_edges,
+    )
     if gcfg['iphone17_back_side_align_enabled']:
         finished, side_edges = normalize_back_side_edges(
             registered,

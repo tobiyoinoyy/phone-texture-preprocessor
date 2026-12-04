@@ -46,9 +46,16 @@ def standardize(source, target, model, *, plateau_source=None):
     except ValueError as error:
         rail = dict(verified=False, reason=str(error))
         edges = dict(verified=False, reason=str(error))
-    registered, lens_proof = register(
-        np.asarray(resized), model,
-        plateau_source=np.asarray(resized_plateau) if resized_plateau is not None else None)
+    from .runtime_config import get_active_config
+    gcfg = get_active_config()['geometry']
+    if gcfg['back_lens_registration_enabled']:
+        registered, lens_proof = register(
+            np.asarray(resized), model,
+            plateau_source=np.asarray(resized_plateau) if resized_plateau is not None else None)
+    else:
+        registered = np.asarray(resized)
+        lens_proof = dict(method='three_glass_edges_plateau_bounded_v3', model=model,
+                          applied=False, verified=True, reason='disabled_by_config')
     Image.fromarray(registered).save(Path(target))
     return dict(method='premultiplied_lanczos_fixed_model_canvas', model=model,
                 source_size=list(original), output_size=list(size),

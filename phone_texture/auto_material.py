@@ -1511,6 +1511,8 @@ def lighting_scope(source,face,job,folder):
         interior &= a[...,3]>=240
         y=int(h*.30)
         half=max(12,int(h*.008))
+        from .runtime_config import get_active_config as _get_active_cfg
+        upper_join_max_step = float(_get_active_cfg()['lighting']['rear_upper_join_max_step_L'])
         for name,lo,hi in [('rear_upper_join_left',.06,.22),('rear_upper_join_center',.30,.70),('rear_upper_join_right',.78,.94)]:
             witness=np.zeros((h,w),bool)
             witness[max(0,y-half):min(h,y+half+1),int(w*lo):int(w*hi)]=True
@@ -1518,7 +1520,7 @@ def lighting_scope(source,face,job,folder):
             if (witness[1:]&witness[:-1]).sum()<20:
                 raise ValueError('Rear junction lacks source continuity samples')
             spec['local_checks'][name]=dict(mask=save_mask(folder/(name+'.png'),witness),
-                min_L=0,max_L=100,percentile=10,max_added_step_L=1.25,step_axis=0,
+                min_L=0,max_L=100,percentile=10,max_added_step_L=upper_join_max_step,step_axis=0,
                 bounds_basis='Added lightness step across same-source-material pixels; real texture subtracted')
     if face == 'back' and view.get('correction_blends'):
         from .lighting import engine

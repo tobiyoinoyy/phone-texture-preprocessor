@@ -1,4 +1,5 @@
 """Independent, source-bound stages; failed transforms never erase good stages."""
+import contextlib
 import copy
 import shutil
 import time
@@ -168,6 +169,9 @@ def _continuity_candidate(error, job, path, face, source, scope, allowed, paper,
     else:
         domain_names = ('rear_perimeter',)
     measure = lighting_review.measure_perimeter if face == 'back' else lighting_review.measure_local
+    from .runtime_config import get_active_config as _get_cfg
+    step_limit = (float(_get_cfg()['lighting']['rear_upper_join_max_step_L'])
+                  if 'rear_upper_join_' in str(error) else 1.25)
     for mode in ('rounding', 'smooth_field', 'moderate_lift'):
         trial = copy.deepcopy(job)
         view, = trial['views']
@@ -178,7 +182,7 @@ def _continuity_candidate(error, job, path, face, source, scope, allowed, paper,
         # patches are never used to select the pixels that will change.
         for material in materials:
             view.setdefault('quantization_continuity', []).append(
-                dict(mask=material['mask'], max_added_step_L=1.25))
+                dict(mask=material['mask'], max_added_step_L=step_limit))
             if mode == 'smooth_field':
                 material.update(correction_smooth=4., gamut_continuity_step_L=.4,
                                 gamut_continuity_follow_field=True)
@@ -248,6 +252,8 @@ class _StageContext:
         self.quality_bindings = {}
         self.raw_evidence = {}
         self.side_review = None
+        self.color_family = None
+        self.applied_color_override = {}
         self.review_lighting = {}
         self.review_structure = {}
         self.historical_strict_blocks = []
@@ -898,6 +904,8 @@ def _build_stage_report(ctx, structural, seam_report, candidate, final,
         final_canvas_checks=final_canvas_checks, final_front_support_check=final_front_check,
         back_standard_canvas=back_canvas_proof,
         back_ready_for_backfill=bool(back_canvas_proof and back_canvas_proof.get('back_ready_for_backfill')),
+        color_family=ctx.color_family,
+        applied_color_override=ctx.applied_color_override,
         final_sha256={f: w.sha(p) for f, p in final.items()})
 
     if ctx.side_review is not None:
@@ -968,19 +976,27 @@ def process_stages(case, sku, geometry, files, manifest, model, protection_polic
         bottom_fallback=bottom_fallback, bottom_quality=bottom_quality,
         side_candidate_review=side_candidate_review, debug_evidence=debug_evidence)
 
-    if source_body_reference_review:
-        begin = time.perf_counter()
-        ctx.verify_sources()
-        ctx.reference_options, ctx.reference_audit, ctx.item_effect_warnings = prepare_source_body_reference(
-            ctx.case, ctx.sku, ctx.files, ctx.manifest, source_body_reference_metadata)
-        ctx.verify_sources()
-        ctx.stage('source_only_body_reference_screen', begin)
+    from .color_family import classify_back_image
+    from .runtime_config import get_active_config, resolve_for_color_family, use_config
+    ctx.color_family = classify_back_image(ctx.files['back'])
+    effective_cfg, applied_override = resolve_for_color_family(
+        get_active_config(), ctx.color_family['family'])
+    ctx.applied_color_override = applied_override
 
-    _run_structure_proposals(ctx)
-    _run_lighting_stage(ctx)
-    structural = _run_structure_and_side_review(ctx)
-    seam_report = _run_seam_stage(ctx)
-    candidate, final, final_canvas_checks, back_canvas_proof, final_front_check = _finalize_and_publish(ctx)
+    with (use_config(effective_cfg) if applied_override else contextlib.nullcontext()):
+        if source_body_reference_review:
+            begin = time.perf_counter()
+            ctx.verify_sources()
+            ctx.reference_options, ctx.reference_audit, ctx.item_effect_warnings = prepare_source_body_reference(
+                ctx.case, ctx.sku, ctx.files, ctx.manifest, source_body_reference_metadata)
+            ctx.verify_sources()
+            ctx.stage('source_only_body_reference_screen', begin)
+
+        _run_structure_proposals(ctx)
+        _run_lighting_stage(ctx)
+        structural = _run_structure_and_side_review(ctx)
+        seam_report = _run_seam_stage(ctx)
+        candidate, final, final_canvas_checks, back_canvas_proof, final_front_check = _finalize_and_publish(ctx)
     return _build_stage_report(
         ctx, structural, seam_report, candidate, final,
         final_canvas_checks, back_canvas_proof, final_front_check)

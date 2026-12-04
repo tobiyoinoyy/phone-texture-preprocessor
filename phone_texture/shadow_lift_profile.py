@@ -182,7 +182,9 @@ def reference(a, domain, engine, *, lab=None, face=None):
 
 def _apply_runtime_lighting_overrides(result, view, lcfg):
     """Apply active runtime_config lighting knobs to a proposed job dict."""
-    scale = float(lcfg['strength_scale'])
+    face_map = lcfg.get('face_strength_scale') or {}
+    face_scale = float(face_map.get(view.get('name'), 1.0))
+    scale = float(lcfg['strength_scale']) * face_scale
     if abs(scale - 1.0) > 1e-6:
         for domain in view.get('domains', ()):
             if 'strength' in domain and domain['strength']:
@@ -200,6 +202,12 @@ def _apply_runtime_lighting_overrides(result, view, lcfg):
         view['flash_lip_enabled'] = False
     if not lcfg['rear_rim_spots_enabled']:
         view['rear_rim_spots_enabled'] = False
+    rim_sides = list(lcfg.get('rear_rim_spots_sides') or ['top'])
+    if rim_sides != ['top']:
+        view['rear_rim_spots_sides'] = rim_sides
+    rim_min_d = float(lcfg.get('rear_rim_spots_min_delta_L', 2.3))
+    if abs(rim_min_d - 2.3) > 1e-6:
+        view['rear_rim_spots_min_delta_L'] = rim_min_d
 
 
 def apply(job, face, folder, profile=NAME):
@@ -208,13 +216,16 @@ def apply(job, face, folder, profile=NAME):
     if profile not in PROFILES:
         raise ValueError('Unknown lighting profile')
     if profile == 'baseline':
+        face_scale = float((lcfg.get('face_strength_scale') or {}).get(face, 1.0))
         has_override = (
-            abs(float(lcfg['strength_scale']) - 1.0) > 1e-6
+            abs(float(lcfg['strength_scale']) * face_scale - 1.0) > 1e-6
             or float(lcfg['lightness_deadband'][1]) > 0.0
             or not lcfg['clipped_highlight_chroma_enabled']
             or abs(float(lcfg['clipped_highlight_chroma_min_C']) - 24.0) > 1e-6
             or not lcfg['flash_lip_enabled']
             or not lcfg['rear_rim_spots_enabled']
+            or list(lcfg.get('rear_rim_spots_sides') or ['top']) != ['top']
+            or abs(float(lcfg.get('rear_rim_spots_min_delta_L', 2.3)) - 2.3) > 1e-6
         )
         if not has_override:
             return job, dict(profile=profile)

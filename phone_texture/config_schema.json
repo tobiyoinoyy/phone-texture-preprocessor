@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://phone-texture-preprocessor.local/schemas/phone-texture-config/v1.json",
   "title": "Phone Texture Preprocessor Runtime Configuration",
-  "description": "Unified backend-configurable gates, weights, and Post-QA thresholds (phone-texture-config/v1).",
+  "description": "Unified backend-configurable gates, weights, per-color overrides, and Post-QA thresholds (phone-texture-config/v1).",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -117,7 +117,7 @@
     },
     "geometry": {
       "type": "object",
-      "description": "Segmentation resolution, planar perspective, and stand/paper boundary options.",
+      "description": "Segmentation resolution, planar perspective, lens/bottom bounds, and fringe cleanup options.",
       "additionalProperties": false,
       "properties": {
         "birefnet_front_max_side": {
@@ -179,6 +179,44 @@
           "maximum": 6.0,
           "default": 1.5,
           "description": "Target inset margin (px) for standard iPhone 17 back side edge normalization."
+        },
+        "back_lens_registration_enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable triple-camera lens registration on standardized Pro/Pro Max backs."
+        },
+        "back_lens_max_shift_px": {
+          "type": "number",
+          "minimum": 2.0,
+          "maximum": 24.0,
+          "default": 8.0,
+          "description": "Maximum per-axis lens shift (px) allowed before back_lens skips automatic registration."
+        },
+        "bottom_max_stretch_ratio": {
+          "type": "number",
+          "minimum": 1.15,
+          "maximum": 1.8,
+          "default": 1.4,
+          "description": "Maximum local horizontal stretch derivative tolerated during bottom port/hole alignment."
+        },
+        "bottom_max_port_width_delta": {
+          "type": "number",
+          "minimum": 0.05,
+          "maximum": 0.4,
+          "default": 0.2,
+          "description": "Maximum relative USB-C port width change fraction tolerated during bottom alignment."
+        },
+        "alpha_edge_decontaminate_enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Clean lightbox white/gray fringe RGB on semi-transparent border pixels (0 < alpha < 240) without altering alpha or opaque interior."
+        },
+        "alpha_edge_decontaminate_strength": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "default": 0.75,
+          "description": "Blend strength toward nearest opaque foreground RGB for semi-transparent edge decontamination."
         }
       }
     },
@@ -193,6 +231,44 @@
           "maximum": 1.15,
           "default": 1.0,
           "description": "Global multiplier on aluminum lightness harmonization strength[0] (clamped to [0, 1])."
+        },
+        "face_strength_scale": {
+          "type": "object",
+          "default": {},
+          "additionalProperties": false,
+          "description": "Optional per-face multipliers on lightness harmonization strength[0] (multiplied with strength_scale).",
+          "properties": {
+            "front": {
+              "type": "number",
+              "minimum": 0.5,
+              "maximum": 1.15
+            },
+            "back": {
+              "type": "number",
+              "minimum": 0.5,
+              "maximum": 1.15
+            },
+            "left": {
+              "type": "number",
+              "minimum": 0.5,
+              "maximum": 1.15
+            },
+            "right": {
+              "type": "number",
+              "minimum": 0.5,
+              "maximum": 1.15
+            },
+            "top": {
+              "type": "number",
+              "minimum": 0.5,
+              "maximum": 1.15
+            },
+            "bottom": {
+              "type": "number",
+              "minimum": 0.5,
+              "maximum": 1.15
+            }
+          }
         },
         "lightness_deadband": {
           "type": "array",
@@ -289,7 +365,32 @@
         "rear_rim_spots_enabled": {
           "type": "boolean",
           "default": true,
-          "description": "Enable upper rear aluminum rim spot equalization."
+          "description": "Enable rear aluminum rim spot equalization."
+        },
+        "rear_rim_spots_sides": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "top",
+              "bottom",
+              "left",
+              "right"
+            ]
+          },
+          "minItems": 1,
+          "uniqueItems": true,
+          "default": [
+            "top"
+          ],
+          "description": "Rear perimeter sides inspected by rear_rim_spots (default [\"top\"]; supports any subset of top/bottom/left/right)."
+        },
+        "rear_rim_spots_min_delta_L": {
+          "type": "number",
+          "minimum": 1.2,
+          "maximum": 6.0,
+          "default": 2.3,
+          "description": "Minimum amplified dark-spot excess (L*) required to trigger rear_rim_spots equalization."
         },
         "warm_metal_mottle_filter_enabled": {
           "type": "boolean",
@@ -321,6 +422,13 @@
           "maximum": 45.0,
           "default": 22.0,
           "description": "Minimum L* contrast above local metal median for isolated bright-chip halo exclusion."
+        },
+        "rear_upper_join_max_step_L": {
+          "type": "number",
+          "minimum": 0.8,
+          "maximum": 3.0,
+          "default": 1.25,
+          "description": "Maximum added-L* step tolerated across rear upper panel join witnesses before continuity retry / degraded fallback."
         }
       }
     },
@@ -383,6 +491,1376 @@
           "maximum": 20.0,
           "default": 6.0,
           "description": "Maximum hue rotation (degrees) allowed during end-cap color gamut projection on bright chromatic frames."
+        },
+        "width_units": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0.06,
+          "maximum": 0.5,
+          "default": null,
+          "description": "Optional override for UV seam blend band width in model units (null keeps model default: 0.20 Pro/ProMax, 0.18 iPhone 17)."
+        },
+        "sigma": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 1.0,
+          "maximum": 8.0,
+          "default": null,
+          "description": "Optional override for UV seam low-frequency sampling sigma (null keeps model default: 4.0 Pro/ProMax, 2.0 iPhone 17)."
+        },
+        "guard_pixels": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 4,
+          "maximum": 40,
+          "default": null,
+          "description": "Optional override for UV seam boundary guard distance in pixels (null keeps model default: 18)."
+        }
+      }
+    },
+    "iphone17": {
+      "type": "object",
+      "description": "Standard glass-back iPhone 17 calibration and end-cap harmonization knobs.",
+      "additionalProperties": false,
+      "properties": {
+        "camera_center_tolerance": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 0.6,
+          "default": 0.3,
+          "description": "Max residual dual-lens registration center error (px) accepted by standard iPhone 17 back finish."
+        },
+        "endcap_mid_body_quantile": {
+          "type": "number",
+          "minimum": 0.25,
+          "maximum": 0.65,
+          "default": 0.45,
+          "description": "Source lightness quantile sampled from standard iPhone 17 mid-body rails to anchor end-cap targets."
+        },
+        "endcap_lift_strength": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.15,
+          "default": 0.9,
+          "description": "Strength multiplier for standard iPhone 17 cross-antenna frame end-cap shadow lift (0 disables)."
+        }
+      }
+    },
+    "color_overrides": {
+      "type": "object",
+      "default": {},
+      "description": "Optional per-color-family partial overrides for lighting/seams/iphone17, applied automatically from source body Lab classification.",
+      "additionalProperties": false,
+      "properties": {
+        "dark_anodized": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "lighting": {
+              "type": "object",
+              "description": "Illumination strength scaling, deadband, high-key white handling, and sub-pass toggles.",
+              "additionalProperties": false,
+              "properties": {
+                "strength_scale": {
+                  "type": "number",
+                  "minimum": 0.5,
+                  "maximum": 1.15,
+                  "default": 1.0,
+                  "description": "Global multiplier on aluminum lightness harmonization strength[0] (clamped to [0, 1])."
+                },
+                "face_strength_scale": {
+                  "type": "object",
+                  "default": {},
+                  "additionalProperties": false,
+                  "description": "Optional per-face multipliers on lightness harmonization strength[0] (multiplied with strength_scale).",
+                  "properties": {
+                    "front": {
+                      "type": "number",
+                      "minimum": 0.5,
+                      "maximum": 1.15
+                    },
+                    "back": {
+                      "type": "number",
+                      "minimum": 0.5,
+                      "maximum": 1.15
+                    },
+                    "left": {
+                      "type": "number",
+                      "minimum": 0.5,
+                      "maximum": 1.15
+                    },
+                    "right": {
+                      "type": "number",
+                      "minimum": 0.5,
+                      "maximum": 1.15
+                    },
+                    "top": {
+                      "type": "number",
+                      "minimum": 0.5,
+                      "maximum": 1.15
+                    },
+                    "bottom": {
+                      "type": "number",
+                      "minimum": 0.5,
+                      "maximum": 1.15
+                    }
+                  }
+                },
+                "lightness_deadband": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "minimum": 0.0,
+                    "maximum": 10.0
+                  },
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "default": [
+                    0.0,
+                    0.0
+                  ],
+                  "description": "Smoothstep [start, end] L* deadband suppressing micro-edits on already well-lit pixels."
+                },
+                "high_key_neutral_darken_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable OPT-08 gentle target darkening on overexposed white/silver frames."
+                },
+                "high_key_max_effective_darken_L": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 4.8,
+                  "default": 3.2,
+                  "description": "Max effective L* darkening for high-key neutral frames."
+                },
+                "high_key_min_p85_L": {
+                  "type": "number",
+                  "minimum": 85.0,
+                  "maximum": 99.0,
+                  "default": 93.0,
+                  "description": "Minimum p85 L* required to activate OPT-08 high-key neutral frame darkening."
+                },
+                "high_key_max_median_chroma": {
+                  "type": "number",
+                  "minimum": 2.0,
+                  "maximum": 15.0,
+                  "default": 6.5,
+                  "description": "Maximum median chroma allowed for OPT-08 high-key neutral frame classification."
+                },
+                "high_key_anchor_percentile": {
+                  "type": "integer",
+                  "minimum": 50,
+                  "maximum": 85,
+                  "default": 65,
+                  "description": "Source lightness percentile used as target anchor on high-key neutral frames."
+                },
+                "clipped_highlight_chroma_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable ALG-01 v2 chroma recovery on darkened R-clipped chromatic highlights."
+                },
+                "clipped_highlight_chroma_min_C": {
+                  "type": "number",
+                  "minimum": 15.0,
+                  "maximum": 45.0,
+                  "default": 24.0,
+                  "description": "Minimum unclipped body chroma required to activate ALG-01 v2 recovery."
+                },
+                "rear_shadow_correction_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable V2 rear camera-plateau shadow correction pass."
+                },
+                "camera_metal_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable V2 triple-camera metal surround and lens ring harmonization."
+                },
+                "plateau_shadow_align_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable global reference-plane cast shadow alignment on triple-camera plateaus."
+                },
+                "plateau_shadow_max_lift_L": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 34.0,
+                  "default": 22.0,
+                  "description": "Maximum lightness lift (L*) applied by triple-camera plateau shadow alignment."
+                },
+                "lens_rim_continuity_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable lens bezel outer-groove continuity review pass."
+                },
+                "flash_lip_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable V2 flash bezel lip brightness recovery on triple-camera backs."
+                },
+                "rear_rim_spots_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable rear aluminum rim spot equalization."
+                },
+                "rear_rim_spots_sides": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "top",
+                      "bottom",
+                      "left",
+                      "right"
+                    ]
+                  },
+                  "minItems": 1,
+                  "uniqueItems": true,
+                  "default": [
+                    "top"
+                  ],
+                  "description": "Rear perimeter sides inspected by rear_rim_spots (default [\"top\"]; supports any subset of top/bottom/left/right)."
+                },
+                "rear_rim_spots_min_delta_L": {
+                  "type": "number",
+                  "minimum": 1.2,
+                  "maximum": 6.0,
+                  "default": 2.3,
+                  "description": "Minimum amplified dark-spot excess (L*) required to trigger rear_rim_spots equalization."
+                },
+                "warm_metal_mottle_filter_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable medium-scale dark mottle & fine grain smoothing on warm saturated rear plateaus."
+                },
+                "gamut_seed_quantile": {
+                  "type": "number",
+                  "minimum": 1.0,
+                  "maximum": 40.0,
+                  "default": 15.0,
+                  "description": "Robust local percentile for gamut-cap continuity propagation (suppresses grain/scuff dark halos)."
+                },
+                "gamut_seed_window": {
+                  "type": "integer",
+                  "minimum": 3,
+                  "maximum": 19,
+                  "default": 9,
+                  "description": "Odd square window size (px) for robust gamut-cap seed quantile filtering."
+                },
+                "bright_chip_halo_guard_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Exclude isolated high-contrast bright exposed-metal chips/scuffs (and bottom paper tail) from seeding gamut-continuity dark halos."
+                },
+                "bright_chip_contrast_L": {
+                  "type": "number",
+                  "minimum": 10.0,
+                  "maximum": 45.0,
+                  "default": 22.0,
+                  "description": "Minimum L* contrast above local metal median for isolated bright-chip halo exclusion."
+                },
+                "rear_upper_join_max_step_L": {
+                  "type": "number",
+                  "minimum": 0.8,
+                  "maximum": 3.0,
+                  "default": 1.25,
+                  "description": "Maximum added-L* step tolerated across rear upper panel join witnesses before continuity retry / degraded fallback."
+                }
+              }
+            },
+            "seams": {
+              "type": "object",
+              "description": "Four-corner UV seam matching tolerances and end-cap refinement switches.",
+              "additionalProperties": false,
+              "properties": {
+                "frame_end_color_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable post-seam broad frame end-cap color/lightness refinement."
+                },
+                "frame_end_saturation_max_strength": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 0.12,
+                  "default": 0.12,
+                  "description": "Upper strength cap for A1.5 chromatic end-cap saturation boost (0 disables)."
+                },
+                "maximum_p95_deltaE76": {
+                  "type": "number",
+                  "minimum": 1.0,
+                  "maximum": 5.0,
+                  "default": 2.0,
+                  "description": "Maximum p95 ΔE76 residual allowed across 4-corner frame UV seams."
+                },
+                "allow_partial_seam": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable OPT-01 decoupled partial seam & end-cap color processing when one frame face has an anomaly."
+                },
+                "continuity_warning_limit_deltaE76": {
+                  "type": "number",
+                  "minimum": 3.0,
+                  "maximum": 15.0,
+                  "default": 8.0,
+                  "description": "Upper correction-step ΔE76 ceiling tolerated with a warning during UV seam corner smoothing."
+                },
+                "end_color_glare_compression_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable localized corner specular glare hotspot compression on dark anodized frames (L* < 55)."
+                },
+                "end_color_max_hue_shift_deg": {
+                  "type": "number",
+                  "minimum": 2.0,
+                  "maximum": 20.0,
+                  "default": 6.0,
+                  "description": "Maximum hue rotation (degrees) allowed during end-cap color gamut projection on bright chromatic frames."
+                },
+                "width_units": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "minimum": 0.06,
+                  "maximum": 0.5,
+                  "default": null,
+                  "description": "Optional override for UV seam blend band width in model units (null keeps model default: 0.20 Pro/ProMax, 0.18 iPhone 17)."
+                },
+                "sigma": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "minimum": 1.0,
+                  "maximum": 8.0,
+                  "default": null,
+                  "description": "Optional override for UV seam low-frequency sampling sigma (null keeps model default: 4.0 Pro/ProMax, 2.0 iPhone 17)."
+                },
+                "guard_pixels": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 4,
+                  "maximum": 40,
+                  "default": null,
+                  "description": "Optional override for UV seam boundary guard distance in pixels (null keeps model default: 18)."
+                }
+              }
+            },
+            "iphone17": {
+              "type": "object",
+              "description": "Standard glass-back iPhone 17 calibration and end-cap harmonization knobs.",
+              "additionalProperties": false,
+              "properties": {
+                "camera_center_tolerance": {
+                  "type": "number",
+                  "minimum": 0.1,
+                  "maximum": 0.6,
+                  "default": 0.3,
+                  "description": "Max residual dual-lens registration center error (px) accepted by standard iPhone 17 back finish."
+                },
+                "endcap_mid_body_quantile": {
+                  "type": "number",
+                  "minimum": 0.25,
+                  "maximum": 0.65,
+                  "default": 0.45,
+                  "description": "Source lightness quantile sampled from standard iPhone 17 mid-body rails to anchor end-cap targets."
+                },
+                "endcap_lift_strength": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.15,
+                  "default": 0.9,
+                  "description": "Strength multiplier for standard iPhone 17 cross-antenna frame end-cap shadow lift (0 disables)."
+                }
+              }
+            }
+          }
+        },
+        "high_key_silver": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "lighting": {
+              "type": "object",
+              "description": "Illumination strength scaling, deadband, high-key white handling, and sub-pass toggles.",
+              "additionalProperties": false,
+              "properties": {
+                "strength_scale": {
+                  "type": "number",
+                  "minimum": 0.5,
+                  "maximum": 1.15,
+                  "default": 1.0,
+                  "description": "Global multiplier on aluminum lightness harmonization strength[0] (clamped to [0, 1])."
+                },
+                "face_strength_scale": {
+                  "type": "object",
+                  "default": {},
+                  "additionalProperties": false,
+                  "description": "Optional per-face multipliers on lightness harmonization strength[0] (multiplied with strength_scale).",
+                  "properties": {
+                    "front": {
+                      "type": "number",
+                      "minimum": 0.5,
+                      "maximum": 1.15
+                    },
+                    "back": {
+                      "type": "number",
+                      "minimum": 0.5,
+                      "maximum": 1.15
+                    },
+                    "left": {
+                      "type": "number",
+                      "minimum": 0.5,
+                      "maximum": 1.15
+                    },
+                    "right": {
+                      "type": "number",
+                      "minimum": 0.5,
+                      "maximum": 1.15
+                    },
+                    "top": {
+                      "type": "number",
+                      "minimum": 0.5,
+                      "maximum": 1.15
+                    },
+                    "bottom": {
+                      "type": "number",
+                      "minimum": 0.5,
+                      "maximum": 1.15
+                    }
+                  }
+                },
+                "lightness_deadband": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "minimum": 0.0,
+                    "maximum": 10.0
+                  },
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "default": [
+                    0.0,
+                    0.0
+                  ],
+                  "description": "Smoothstep [start, end] L* deadband suppressing micro-edits on already well-lit pixels."
+                },
+                "high_key_neutral_darken_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable OPT-08 gentle target darkening on overexposed white/silver frames."
+                },
+                "high_key_max_effective_darken_L": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 4.8,
+                  "default": 3.2,
+                  "description": "Max effective L* darkening for high-key neutral frames."
+                },
+                "high_key_min_p85_L": {
+                  "type": "number",
+                  "minimum": 85.0,
+                  "maximum": 99.0,
+                  "default": 93.0,
+                  "description": "Minimum p85 L* required to activate OPT-08 high-key neutral frame darkening."
+                },
+                "high_key_max_median_chroma": {
+                  "type": "number",
+                  "minimum": 2.0,
+                  "maximum": 15.0,
+                  "default": 6.5,
+                  "description": "Maximum median chroma allowed for OPT-08 high-key neutral frame classification."
+                },
+                "high_key_anchor_percentile": {
+                  "type": "integer",
+                  "minimum": 50,
+                  "maximum": 85,
+                  "default": 65,
+                  "description": "Source lightness percentile used as target anchor on high-key neutral frames."
+                },
+                "clipped_highlight_chroma_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable ALG-01 v2 chroma recovery on darkened R-clipped chromatic highlights."
+                },
+                "clipped_highlight_chroma_min_C": {
+                  "type": "number",
+                  "minimum": 15.0,
+                  "maximum": 45.0,
+                  "default": 24.0,
+                  "description": "Minimum unclipped body chroma required to activate ALG-01 v2 recovery."
+                },
+                "rear_shadow_correction_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable V2 rear camera-plateau shadow correction pass."
+                },
+                "camera_metal_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable V2 triple-camera metal surround and lens ring harmonization."
+                },
+                "plateau_shadow_align_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable global reference-plane cast shadow alignment on triple-camera plateaus."
+                },
+                "plateau_shadow_max_lift_L": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 34.0,
+                  "default": 22.0,
+                  "description": "Maximum lightness lift (L*) applied by triple-camera plateau shadow alignment."
+                },
+                "lens_rim_continuity_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable lens bezel outer-groove continuity review pass."
+                },
+                "flash_lip_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable V2 flash bezel lip brightness recovery on triple-camera backs."
+                },
+                "rear_rim_spots_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable rear aluminum rim spot equalization."
+                },
+                "rear_rim_spots_sides": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "top",
+                      "bottom",
+                      "left",
+                      "right"
+                    ]
+                  },
+                  "minItems": 1,
+                  "uniqueItems": true,
+                  "default": [
+                    "top"
+                  ],
+                  "description": "Rear perimeter sides inspected by rear_rim_spots (default [\"top\"]; supports any subset of top/bottom/left/right)."
+                },
+                "rear_rim_spots_min_delta_L": {
+                  "type": "number",
+                  "minimum": 1.2,
+                  "maximum": 6.0,
+                  "default": 2.3,
+                  "description": "Minimum amplified dark-spot excess (L*) required to trigger rear_rim_spots equalization."
+                },
+                "warm_metal_mottle_filter_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable medium-scale dark mottle & fine grain smoothing on warm saturated rear plateaus."
+                },
+                "gamut_seed_quantile": {
+                  "type": "number",
+                  "minimum": 1.0,
+                  "maximum": 40.0,
+                  "default": 15.0,
+                  "description": "Robust local percentile for gamut-cap continuity propagation (suppresses grain/scuff dark halos)."
+                },
+                "gamut_seed_window": {
+                  "type": "integer",
+                  "minimum": 3,
+                  "maximum": 19,
+                  "default": 9,
+                  "description": "Odd square window size (px) for robust gamut-cap seed quantile filtering."
+                },
+                "bright_chip_halo_guard_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Exclude isolated high-contrast bright exposed-metal chips/scuffs (and bottom paper tail) from seeding gamut-continuity dark halos."
+                },
+                "bright_chip_contrast_L": {
+                  "type": "number",
+                  "minimum": 10.0,
+                  "maximum": 45.0,
+                  "default": 22.0,
+                  "description": "Minimum L* contrast above local metal median for isolated bright-chip halo exclusion."
+                },
+                "rear_upper_join_max_step_L": {
+                  "type": "number",
+                  "minimum": 0.8,
+                  "maximum": 3.0,
+                  "default": 1.25,
+                  "description": "Maximum added-L* step tolerated across rear upper panel join witnesses before continuity retry / degraded fallback."
+                }
+              }
+            },
+            "seams": {
+              "type": "object",
+              "description": "Four-corner UV seam matching tolerances and end-cap refinement switches.",
+              "additionalProperties": false,
+              "properties": {
+                "frame_end_color_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable post-seam broad frame end-cap color/lightness refinement."
+                },
+                "frame_end_saturation_max_strength": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 0.12,
+                  "default": 0.12,
+                  "description": "Upper strength cap for A1.5 chromatic end-cap saturation boost (0 disables)."
+                },
+                "maximum_p95_deltaE76": {
+                  "type": "number",
+                  "minimum": 1.0,
+                  "maximum": 5.0,
+                  "default": 2.0,
+                  "description": "Maximum p95 ΔE76 residual allowed across 4-corner frame UV seams."
+                },
+                "allow_partial_seam": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable OPT-01 decoupled partial seam & end-cap color processing when one frame face has an anomaly."
+                },
+                "continuity_warning_limit_deltaE76": {
+                  "type": "number",
+                  "minimum": 3.0,
+                  "maximum": 15.0,
+                  "default": 8.0,
+                  "description": "Upper correction-step ΔE76 ceiling tolerated with a warning during UV seam corner smoothing."
+                },
+                "end_color_glare_compression_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable localized corner specular glare hotspot compression on dark anodized frames (L* < 55)."
+                },
+                "end_color_max_hue_shift_deg": {
+                  "type": "number",
+                  "minimum": 2.0,
+                  "maximum": 20.0,
+                  "default": 6.0,
+                  "description": "Maximum hue rotation (degrees) allowed during end-cap color gamut projection on bright chromatic frames."
+                },
+                "width_units": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "minimum": 0.06,
+                  "maximum": 0.5,
+                  "default": null,
+                  "description": "Optional override for UV seam blend band width in model units (null keeps model default: 0.20 Pro/ProMax, 0.18 iPhone 17)."
+                },
+                "sigma": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "minimum": 1.0,
+                  "maximum": 8.0,
+                  "default": null,
+                  "description": "Optional override for UV seam low-frequency sampling sigma (null keeps model default: 4.0 Pro/ProMax, 2.0 iPhone 17)."
+                },
+                "guard_pixels": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 4,
+                  "maximum": 40,
+                  "default": null,
+                  "description": "Optional override for UV seam boundary guard distance in pixels (null keeps model default: 18)."
+                }
+              }
+            },
+            "iphone17": {
+              "type": "object",
+              "description": "Standard glass-back iPhone 17 calibration and end-cap harmonization knobs.",
+              "additionalProperties": false,
+              "properties": {
+                "camera_center_tolerance": {
+                  "type": "number",
+                  "minimum": 0.1,
+                  "maximum": 0.6,
+                  "default": 0.3,
+                  "description": "Max residual dual-lens registration center error (px) accepted by standard iPhone 17 back finish."
+                },
+                "endcap_mid_body_quantile": {
+                  "type": "number",
+                  "minimum": 0.25,
+                  "maximum": 0.65,
+                  "default": 0.45,
+                  "description": "Source lightness quantile sampled from standard iPhone 17 mid-body rails to anchor end-cap targets."
+                },
+                "endcap_lift_strength": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.15,
+                  "default": 0.9,
+                  "description": "Strength multiplier for standard iPhone 17 cross-antenna frame end-cap shadow lift (0 disables)."
+                }
+              }
+            }
+          }
+        },
+        "warm_saturated": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "lighting": {
+              "type": "object",
+              "description": "Illumination strength scaling, deadband, high-key white handling, and sub-pass toggles.",
+              "additionalProperties": false,
+              "properties": {
+                "strength_scale": {
+                  "type": "number",
+                  "minimum": 0.5,
+                  "maximum": 1.15,
+                  "default": 1.0,
+                  "description": "Global multiplier on aluminum lightness harmonization strength[0] (clamped to [0, 1])."
+                },
+                "face_strength_scale": {
+                  "type": "object",
+                  "default": {},
+                  "additionalProperties": false,
+                  "description": "Optional per-face multipliers on lightness harmonization strength[0] (multiplied with strength_scale).",
+                  "properties": {
+                    "front": {
+                      "type": "number",
+                      "minimum": 0.5,
+                      "maximum": 1.15
+                    },
+                    "back": {
+                      "type": "number",
+                      "minimum": 0.5,
+                      "maximum": 1.15
+                    },
+                    "left": {
+                      "type": "number",
+                      "minimum": 0.5,
+                      "maximum": 1.15
+                    },
+                    "right": {
+                      "type": "number",
+                      "minimum": 0.5,
+                      "maximum": 1.15
+                    },
+                    "top": {
+                      "type": "number",
+                      "minimum": 0.5,
+                      "maximum": 1.15
+                    },
+                    "bottom": {
+                      "type": "number",
+                      "minimum": 0.5,
+                      "maximum": 1.15
+                    }
+                  }
+                },
+                "lightness_deadband": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "minimum": 0.0,
+                    "maximum": 10.0
+                  },
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "default": [
+                    0.0,
+                    0.0
+                  ],
+                  "description": "Smoothstep [start, end] L* deadband suppressing micro-edits on already well-lit pixels."
+                },
+                "high_key_neutral_darken_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable OPT-08 gentle target darkening on overexposed white/silver frames."
+                },
+                "high_key_max_effective_darken_L": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 4.8,
+                  "default": 3.2,
+                  "description": "Max effective L* darkening for high-key neutral frames."
+                },
+                "high_key_min_p85_L": {
+                  "type": "number",
+                  "minimum": 85.0,
+                  "maximum": 99.0,
+                  "default": 93.0,
+                  "description": "Minimum p85 L* required to activate OPT-08 high-key neutral frame darkening."
+                },
+                "high_key_max_median_chroma": {
+                  "type": "number",
+                  "minimum": 2.0,
+                  "maximum": 15.0,
+                  "default": 6.5,
+                  "description": "Maximum median chroma allowed for OPT-08 high-key neutral frame classification."
+                },
+                "high_key_anchor_percentile": {
+                  "type": "integer",
+                  "minimum": 50,
+                  "maximum": 85,
+                  "default": 65,
+                  "description": "Source lightness percentile used as target anchor on high-key neutral frames."
+                },
+                "clipped_highlight_chroma_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable ALG-01 v2 chroma recovery on darkened R-clipped chromatic highlights."
+                },
+                "clipped_highlight_chroma_min_C": {
+                  "type": "number",
+                  "minimum": 15.0,
+                  "maximum": 45.0,
+                  "default": 24.0,
+                  "description": "Minimum unclipped body chroma required to activate ALG-01 v2 recovery."
+                },
+                "rear_shadow_correction_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable V2 rear camera-plateau shadow correction pass."
+                },
+                "camera_metal_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable V2 triple-camera metal surround and lens ring harmonization."
+                },
+                "plateau_shadow_align_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable global reference-plane cast shadow alignment on triple-camera plateaus."
+                },
+                "plateau_shadow_max_lift_L": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 34.0,
+                  "default": 22.0,
+                  "description": "Maximum lightness lift (L*) applied by triple-camera plateau shadow alignment."
+                },
+                "lens_rim_continuity_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable lens bezel outer-groove continuity review pass."
+                },
+                "flash_lip_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable V2 flash bezel lip brightness recovery on triple-camera backs."
+                },
+                "rear_rim_spots_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable rear aluminum rim spot equalization."
+                },
+                "rear_rim_spots_sides": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "top",
+                      "bottom",
+                      "left",
+                      "right"
+                    ]
+                  },
+                  "minItems": 1,
+                  "uniqueItems": true,
+                  "default": [
+                    "top"
+                  ],
+                  "description": "Rear perimeter sides inspected by rear_rim_spots (default [\"top\"]; supports any subset of top/bottom/left/right)."
+                },
+                "rear_rim_spots_min_delta_L": {
+                  "type": "number",
+                  "minimum": 1.2,
+                  "maximum": 6.0,
+                  "default": 2.3,
+                  "description": "Minimum amplified dark-spot excess (L*) required to trigger rear_rim_spots equalization."
+                },
+                "warm_metal_mottle_filter_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable medium-scale dark mottle & fine grain smoothing on warm saturated rear plateaus."
+                },
+                "gamut_seed_quantile": {
+                  "type": "number",
+                  "minimum": 1.0,
+                  "maximum": 40.0,
+                  "default": 15.0,
+                  "description": "Robust local percentile for gamut-cap continuity propagation (suppresses grain/scuff dark halos)."
+                },
+                "gamut_seed_window": {
+                  "type": "integer",
+                  "minimum": 3,
+                  "maximum": 19,
+                  "default": 9,
+                  "description": "Odd square window size (px) for robust gamut-cap seed quantile filtering."
+                },
+                "bright_chip_halo_guard_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Exclude isolated high-contrast bright exposed-metal chips/scuffs (and bottom paper tail) from seeding gamut-continuity dark halos."
+                },
+                "bright_chip_contrast_L": {
+                  "type": "number",
+                  "minimum": 10.0,
+                  "maximum": 45.0,
+                  "default": 22.0,
+                  "description": "Minimum L* contrast above local metal median for isolated bright-chip halo exclusion."
+                },
+                "rear_upper_join_max_step_L": {
+                  "type": "number",
+                  "minimum": 0.8,
+                  "maximum": 3.0,
+                  "default": 1.25,
+                  "description": "Maximum added-L* step tolerated across rear upper panel join witnesses before continuity retry / degraded fallback."
+                }
+              }
+            },
+            "seams": {
+              "type": "object",
+              "description": "Four-corner UV seam matching tolerances and end-cap refinement switches.",
+              "additionalProperties": false,
+              "properties": {
+                "frame_end_color_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable post-seam broad frame end-cap color/lightness refinement."
+                },
+                "frame_end_saturation_max_strength": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 0.12,
+                  "default": 0.12,
+                  "description": "Upper strength cap for A1.5 chromatic end-cap saturation boost (0 disables)."
+                },
+                "maximum_p95_deltaE76": {
+                  "type": "number",
+                  "minimum": 1.0,
+                  "maximum": 5.0,
+                  "default": 2.0,
+                  "description": "Maximum p95 ΔE76 residual allowed across 4-corner frame UV seams."
+                },
+                "allow_partial_seam": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable OPT-01 decoupled partial seam & end-cap color processing when one frame face has an anomaly."
+                },
+                "continuity_warning_limit_deltaE76": {
+                  "type": "number",
+                  "minimum": 3.0,
+                  "maximum": 15.0,
+                  "default": 8.0,
+                  "description": "Upper correction-step ΔE76 ceiling tolerated with a warning during UV seam corner smoothing."
+                },
+                "end_color_glare_compression_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable localized corner specular glare hotspot compression on dark anodized frames (L* < 55)."
+                },
+                "end_color_max_hue_shift_deg": {
+                  "type": "number",
+                  "minimum": 2.0,
+                  "maximum": 20.0,
+                  "default": 6.0,
+                  "description": "Maximum hue rotation (degrees) allowed during end-cap color gamut projection on bright chromatic frames."
+                },
+                "width_units": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "minimum": 0.06,
+                  "maximum": 0.5,
+                  "default": null,
+                  "description": "Optional override for UV seam blend band width in model units (null keeps model default: 0.20 Pro/ProMax, 0.18 iPhone 17)."
+                },
+                "sigma": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "minimum": 1.0,
+                  "maximum": 8.0,
+                  "default": null,
+                  "description": "Optional override for UV seam low-frequency sampling sigma (null keeps model default: 4.0 Pro/ProMax, 2.0 iPhone 17)."
+                },
+                "guard_pixels": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 4,
+                  "maximum": 40,
+                  "default": null,
+                  "description": "Optional override for UV seam boundary guard distance in pixels (null keeps model default: 18)."
+                }
+              }
+            },
+            "iphone17": {
+              "type": "object",
+              "description": "Standard glass-back iPhone 17 calibration and end-cap harmonization knobs.",
+              "additionalProperties": false,
+              "properties": {
+                "camera_center_tolerance": {
+                  "type": "number",
+                  "minimum": 0.1,
+                  "maximum": 0.6,
+                  "default": 0.3,
+                  "description": "Max residual dual-lens registration center error (px) accepted by standard iPhone 17 back finish."
+                },
+                "endcap_mid_body_quantile": {
+                  "type": "number",
+                  "minimum": 0.25,
+                  "maximum": 0.65,
+                  "default": 0.45,
+                  "description": "Source lightness quantile sampled from standard iPhone 17 mid-body rails to anchor end-cap targets."
+                },
+                "endcap_lift_strength": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.15,
+                  "default": 0.9,
+                  "description": "Strength multiplier for standard iPhone 17 cross-antenna frame end-cap shadow lift (0 disables)."
+                }
+              }
+            }
+          }
+        },
+        "pastel_or_mid": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "lighting": {
+              "type": "object",
+              "description": "Illumination strength scaling, deadband, high-key white handling, and sub-pass toggles.",
+              "additionalProperties": false,
+              "properties": {
+                "strength_scale": {
+                  "type": "number",
+                  "minimum": 0.5,
+                  "maximum": 1.15,
+                  "default": 1.0,
+                  "description": "Global multiplier on aluminum lightness harmonization strength[0] (clamped to [0, 1])."
+                },
+                "face_strength_scale": {
+                  "type": "object",
+                  "default": {},
+                  "additionalProperties": false,
+                  "description": "Optional per-face multipliers on lightness harmonization strength[0] (multiplied with strength_scale).",
+                  "properties": {
+                    "front": {
+                      "type": "number",
+                      "minimum": 0.5,
+                      "maximum": 1.15
+                    },
+                    "back": {
+                      "type": "number",
+                      "minimum": 0.5,
+                      "maximum": 1.15
+                    },
+                    "left": {
+                      "type": "number",
+                      "minimum": 0.5,
+                      "maximum": 1.15
+                    },
+                    "right": {
+                      "type": "number",
+                      "minimum": 0.5,
+                      "maximum": 1.15
+                    },
+                    "top": {
+                      "type": "number",
+                      "minimum": 0.5,
+                      "maximum": 1.15
+                    },
+                    "bottom": {
+                      "type": "number",
+                      "minimum": 0.5,
+                      "maximum": 1.15
+                    }
+                  }
+                },
+                "lightness_deadband": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "minimum": 0.0,
+                    "maximum": 10.0
+                  },
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "default": [
+                    0.0,
+                    0.0
+                  ],
+                  "description": "Smoothstep [start, end] L* deadband suppressing micro-edits on already well-lit pixels."
+                },
+                "high_key_neutral_darken_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable OPT-08 gentle target darkening on overexposed white/silver frames."
+                },
+                "high_key_max_effective_darken_L": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 4.8,
+                  "default": 3.2,
+                  "description": "Max effective L* darkening for high-key neutral frames."
+                },
+                "high_key_min_p85_L": {
+                  "type": "number",
+                  "minimum": 85.0,
+                  "maximum": 99.0,
+                  "default": 93.0,
+                  "description": "Minimum p85 L* required to activate OPT-08 high-key neutral frame darkening."
+                },
+                "high_key_max_median_chroma": {
+                  "type": "number",
+                  "minimum": 2.0,
+                  "maximum": 15.0,
+                  "default": 6.5,
+                  "description": "Maximum median chroma allowed for OPT-08 high-key neutral frame classification."
+                },
+                "high_key_anchor_percentile": {
+                  "type": "integer",
+                  "minimum": 50,
+                  "maximum": 85,
+                  "default": 65,
+                  "description": "Source lightness percentile used as target anchor on high-key neutral frames."
+                },
+                "clipped_highlight_chroma_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable ALG-01 v2 chroma recovery on darkened R-clipped chromatic highlights."
+                },
+                "clipped_highlight_chroma_min_C": {
+                  "type": "number",
+                  "minimum": 15.0,
+                  "maximum": 45.0,
+                  "default": 24.0,
+                  "description": "Minimum unclipped body chroma required to activate ALG-01 v2 recovery."
+                },
+                "rear_shadow_correction_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable V2 rear camera-plateau shadow correction pass."
+                },
+                "camera_metal_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable V2 triple-camera metal surround and lens ring harmonization."
+                },
+                "plateau_shadow_align_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable global reference-plane cast shadow alignment on triple-camera plateaus."
+                },
+                "plateau_shadow_max_lift_L": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 34.0,
+                  "default": 22.0,
+                  "description": "Maximum lightness lift (L*) applied by triple-camera plateau shadow alignment."
+                },
+                "lens_rim_continuity_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable lens bezel outer-groove continuity review pass."
+                },
+                "flash_lip_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable V2 flash bezel lip brightness recovery on triple-camera backs."
+                },
+                "rear_rim_spots_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable rear aluminum rim spot equalization."
+                },
+                "rear_rim_spots_sides": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "top",
+                      "bottom",
+                      "left",
+                      "right"
+                    ]
+                  },
+                  "minItems": 1,
+                  "uniqueItems": true,
+                  "default": [
+                    "top"
+                  ],
+                  "description": "Rear perimeter sides inspected by rear_rim_spots (default [\"top\"]; supports any subset of top/bottom/left/right)."
+                },
+                "rear_rim_spots_min_delta_L": {
+                  "type": "number",
+                  "minimum": 1.2,
+                  "maximum": 6.0,
+                  "default": 2.3,
+                  "description": "Minimum amplified dark-spot excess (L*) required to trigger rear_rim_spots equalization."
+                },
+                "warm_metal_mottle_filter_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable medium-scale dark mottle & fine grain smoothing on warm saturated rear plateaus."
+                },
+                "gamut_seed_quantile": {
+                  "type": "number",
+                  "minimum": 1.0,
+                  "maximum": 40.0,
+                  "default": 15.0,
+                  "description": "Robust local percentile for gamut-cap continuity propagation (suppresses grain/scuff dark halos)."
+                },
+                "gamut_seed_window": {
+                  "type": "integer",
+                  "minimum": 3,
+                  "maximum": 19,
+                  "default": 9,
+                  "description": "Odd square window size (px) for robust gamut-cap seed quantile filtering."
+                },
+                "bright_chip_halo_guard_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Exclude isolated high-contrast bright exposed-metal chips/scuffs (and bottom paper tail) from seeding gamut-continuity dark halos."
+                },
+                "bright_chip_contrast_L": {
+                  "type": "number",
+                  "minimum": 10.0,
+                  "maximum": 45.0,
+                  "default": 22.0,
+                  "description": "Minimum L* contrast above local metal median for isolated bright-chip halo exclusion."
+                },
+                "rear_upper_join_max_step_L": {
+                  "type": "number",
+                  "minimum": 0.8,
+                  "maximum": 3.0,
+                  "default": 1.25,
+                  "description": "Maximum added-L* step tolerated across rear upper panel join witnesses before continuity retry / degraded fallback."
+                }
+              }
+            },
+            "seams": {
+              "type": "object",
+              "description": "Four-corner UV seam matching tolerances and end-cap refinement switches.",
+              "additionalProperties": false,
+              "properties": {
+                "frame_end_color_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable post-seam broad frame end-cap color/lightness refinement."
+                },
+                "frame_end_saturation_max_strength": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 0.12,
+                  "default": 0.12,
+                  "description": "Upper strength cap for A1.5 chromatic end-cap saturation boost (0 disables)."
+                },
+                "maximum_p95_deltaE76": {
+                  "type": "number",
+                  "minimum": 1.0,
+                  "maximum": 5.0,
+                  "default": 2.0,
+                  "description": "Maximum p95 ΔE76 residual allowed across 4-corner frame UV seams."
+                },
+                "allow_partial_seam": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable OPT-01 decoupled partial seam & end-cap color processing when one frame face has an anomaly."
+                },
+                "continuity_warning_limit_deltaE76": {
+                  "type": "number",
+                  "minimum": 3.0,
+                  "maximum": 15.0,
+                  "default": 8.0,
+                  "description": "Upper correction-step ΔE76 ceiling tolerated with a warning during UV seam corner smoothing."
+                },
+                "end_color_glare_compression_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable localized corner specular glare hotspot compression on dark anodized frames (L* < 55)."
+                },
+                "end_color_max_hue_shift_deg": {
+                  "type": "number",
+                  "minimum": 2.0,
+                  "maximum": 20.0,
+                  "default": 6.0,
+                  "description": "Maximum hue rotation (degrees) allowed during end-cap color gamut projection on bright chromatic frames."
+                },
+                "width_units": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "minimum": 0.06,
+                  "maximum": 0.5,
+                  "default": null,
+                  "description": "Optional override for UV seam blend band width in model units (null keeps model default: 0.20 Pro/ProMax, 0.18 iPhone 17)."
+                },
+                "sigma": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "minimum": 1.0,
+                  "maximum": 8.0,
+                  "default": null,
+                  "description": "Optional override for UV seam low-frequency sampling sigma (null keeps model default: 4.0 Pro/ProMax, 2.0 iPhone 17)."
+                },
+                "guard_pixels": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 4,
+                  "maximum": 40,
+                  "default": null,
+                  "description": "Optional override for UV seam boundary guard distance in pixels (null keeps model default: 18)."
+                }
+              }
+            },
+            "iphone17": {
+              "type": "object",
+              "description": "Standard glass-back iPhone 17 calibration and end-cap harmonization knobs.",
+              "additionalProperties": false,
+              "properties": {
+                "camera_center_tolerance": {
+                  "type": "number",
+                  "minimum": 0.1,
+                  "maximum": 0.6,
+                  "default": 0.3,
+                  "description": "Max residual dual-lens registration center error (px) accepted by standard iPhone 17 back finish."
+                },
+                "endcap_mid_body_quantile": {
+                  "type": "number",
+                  "minimum": 0.25,
+                  "maximum": 0.65,
+                  "default": 0.45,
+                  "description": "Source lightness quantile sampled from standard iPhone 17 mid-body rails to anchor end-cap targets."
+                },
+                "endcap_lift_strength": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.15,
+                  "default": 0.9,
+                  "description": "Strength multiplier for standard iPhone 17 cross-antenna frame end-cap shadow lift (0 disables)."
+                }
+              }
+            }
+          }
         }
       }
     },

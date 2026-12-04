@@ -35,6 +35,10 @@ _PROTECTION_POLICIES = ('none', 'sticker_only')
 _REVIEW_FALLBACKS = ('preserve-source', 'fail')
 _BOTTOM_ALIGNMENTS = ('appearance', 'off')
 _DEVICES = ('auto', 'cpu', 'mps', 'cuda')
+_FACES = ('front', 'back', 'left', 'right', 'top', 'bottom')
+_RIM_SPOT_SIDES = ('top', 'bottom', 'left', 'right')
+COLOR_FAMILIES = ('dark_anodized', 'high_key_silver', 'warm_saturated', 'pastel_or_mid')
+_COLOR_OVERRIDE_SECTIONS = ('lighting', 'seams', 'iphone17')
 
 
 def default_config() -> dict[str, Any]:
@@ -67,9 +71,16 @@ def default_config() -> dict[str, Any]:
             'trim_frame_stand_lip_enabled': True,
             'iphone17_back_side_align_enabled': True,
             'iphone17_back_side_target_edge_px': 1.5,
+            'back_lens_registration_enabled': True,
+            'back_lens_max_shift_px': 8.0,
+            'bottom_max_stretch_ratio': 1.4,
+            'bottom_max_port_width_delta': 0.2,
+            'alpha_edge_decontaminate_enabled': False,
+            'alpha_edge_decontaminate_strength': 0.75,
         },
         'lighting': {
             'strength_scale': 1.0,
+            'face_strength_scale': {},
             'lightness_deadband': [0.0, 0.0],
             'high_key_neutral_darken_enabled': True,
             'high_key_max_effective_darken_L': 3.2,
@@ -85,11 +96,14 @@ def default_config() -> dict[str, Any]:
             'lens_rim_continuity_enabled': True,
             'flash_lip_enabled': True,
             'rear_rim_spots_enabled': True,
+            'rear_rim_spots_sides': ['top'],
+            'rear_rim_spots_min_delta_L': 2.3,
             'warm_metal_mottle_filter_enabled': True,
             'gamut_seed_quantile': 15.0,
             'gamut_seed_window': 9,
             'bright_chip_halo_guard_enabled': True,
             'bright_chip_contrast_L': 22.0,
+            'rear_upper_join_max_step_L': 1.25,
         },
         'structure': {
             'rigid_middle_shift_enabled': True,
@@ -102,7 +116,16 @@ def default_config() -> dict[str, Any]:
             'continuity_warning_limit_deltaE76': 8.0,
             'end_color_glare_compression_enabled': True,
             'end_color_max_hue_shift_deg': 6.0,
+            'width_units': None,
+            'sigma': None,
+            'guard_pixels': None,
         },
+        'iphone17': {
+            'camera_center_tolerance': 0.30,
+            'endcap_mid_body_quantile': 0.45,
+            'endcap_lift_strength': 0.90,
+        },
+        'color_overrides': {},
         'post_qa': {
             'enabled': True,
             'render_boards': True,
@@ -208,6 +231,123 @@ def validate_qa_thresholds(raw: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _validate_lighting_section(sec: Any, lt: dict[str, Any], prefix: str = 'lighting') -> None:
+    if not isinstance(sec, dict):
+        raise ValueError(f'{prefix} section must be a JSON object')
+    unknown = sorted(set(sec) - set(lt))
+    if unknown:
+        raise ValueError(f'Unknown {prefix} key(s): {unknown}')
+    if 'strength_scale' in sec:
+        lt['strength_scale'] = _require_float(prefix, 'strength_scale', sec['strength_scale'], 0.5, 1.15)
+    if 'face_strength_scale' in sec:
+        fs = sec['face_strength_scale']
+        if not isinstance(fs, dict):
+            raise ValueError(f'{prefix}.face_strength_scale must be a JSON object')
+        bad_faces = sorted(set(fs) - set(_FACES))
+        if bad_faces:
+            raise ValueError(f'Unknown face(s) in {prefix}.face_strength_scale: {bad_faces}')
+        lt['face_strength_scale'] = {
+            f: _require_float(f'{prefix}.face_strength_scale', f, v, 0.5, 1.15)
+            for f, v in fs.items()
+        }
+    if 'lightness_deadband' in sec:
+        db = sec['lightness_deadband']
+        if not isinstance(db, (list, tuple)) or len(db) != 2 or not all(_is_num(x) for x in db):
+            raise ValueError(f'{prefix}.lightness_deadband must be a 2-number array [start, end]')
+        lo, hi = float(db[0]), float(db[1])
+        if lo < 0.0 or hi > 10.0 or hi < lo or (hi > 0.0 and hi == lo):
+            raise ValueError(f'{prefix}.lightness_deadband requires [0, 0] or 0 <= start < end <= 10')
+        lt['lightness_deadband'] = [lo, hi]
+    if 'high_key_max_effective_darken_L' in sec:
+        lt['high_key_max_effective_darken_L'] = _require_float(prefix, 'high_key_max_effective_darken_L', sec['high_key_max_effective_darken_L'], 0.0, 4.8)
+    if 'high_key_min_p85_L' in sec:
+        lt['high_key_min_p85_L'] = _require_float(prefix, 'high_key_min_p85_L', sec['high_key_min_p85_L'], 85.0, 99.0)
+    if 'high_key_max_median_chroma' in sec:
+        lt['high_key_max_median_chroma'] = _require_float(prefix, 'high_key_max_median_chroma', sec['high_key_max_median_chroma'], 2.0, 15.0)
+    if 'high_key_anchor_percentile' in sec:
+        lt['high_key_anchor_percentile'] = _require_int(prefix, 'high_key_anchor_percentile', sec['high_key_anchor_percentile'], 50, 85)
+    if 'clipped_highlight_chroma_min_C' in sec:
+        lt['clipped_highlight_chroma_min_C'] = _require_float(prefix, 'clipped_highlight_chroma_min_C', sec['clipped_highlight_chroma_min_C'], 15.0, 45.0)
+    if 'plateau_shadow_max_lift_L' in sec:
+        lt['plateau_shadow_max_lift_L'] = _require_float(prefix, 'plateau_shadow_max_lift_L', sec['plateau_shadow_max_lift_L'], 0.0, 34.0)
+    if 'gamut_seed_quantile' in sec:
+        lt['gamut_seed_quantile'] = _require_float(prefix, 'gamut_seed_quantile', sec['gamut_seed_quantile'], 1.0, 40.0)
+    if 'gamut_seed_window' in sec:
+        win = _require_int(prefix, 'gamut_seed_window', sec['gamut_seed_window'], 3, 19)
+        if win % 2 != 1:
+            raise ValueError(f'{prefix}.gamut_seed_window must be an odd integer in [3, 19], got {win!r}')
+        lt['gamut_seed_window'] = win
+    if 'bright_chip_contrast_L' in sec:
+        lt['bright_chip_contrast_L'] = _require_float(prefix, 'bright_chip_contrast_L', sec['bright_chip_contrast_L'], 10.0, 45.0)
+    if 'rear_upper_join_max_step_L' in sec:
+        lt['rear_upper_join_max_step_L'] = _require_float(prefix, 'rear_upper_join_max_step_L', sec['rear_upper_join_max_step_L'], 0.8, 3.0)
+    if 'rear_rim_spots_sides' in sec:
+        sides = sec['rear_rim_spots_sides']
+        if not isinstance(sides, (list, tuple)) or not sides or not all(isinstance(s, str) and s in _RIM_SPOT_SIDES for s in sides):
+            raise ValueError(f'{prefix}.rear_rim_spots_sides must be a non-empty subset of {list(_RIM_SPOT_SIDES)}, got {sides!r}')
+        if len(set(sides)) != len(sides):
+            raise ValueError(f'{prefix}.rear_rim_spots_sides must not contain duplicates, got {sides!r}')
+        lt['rear_rim_spots_sides'] = list(sides)
+    if 'rear_rim_spots_min_delta_L' in sec:
+        lt['rear_rim_spots_min_delta_L'] = _require_float(prefix, 'rear_rim_spots_min_delta_L', sec['rear_rim_spots_min_delta_L'], 1.2, 6.0)
+    for bk in (
+        'high_key_neutral_darken_enabled',
+        'clipped_highlight_chroma_enabled',
+        'rear_shadow_correction_enabled',
+        'camera_metal_enabled',
+        'plateau_shadow_align_enabled',
+        'lens_rim_continuity_enabled',
+        'flash_lip_enabled',
+        'rear_rim_spots_enabled',
+        'warm_metal_mottle_filter_enabled',
+        'bright_chip_halo_guard_enabled',
+    ):
+        if bk in sec:
+            lt[bk] = _require_bool(prefix, bk, sec[bk])
+
+
+def _validate_seams_section(sec: Any, sm: dict[str, Any], prefix: str = 'seams') -> None:
+    if not isinstance(sec, dict):
+        raise ValueError(f'{prefix} section must be a JSON object')
+    unknown = sorted(set(sec) - set(sm))
+    if unknown:
+        raise ValueError(f'Unknown {prefix} key(s): {unknown}')
+    for bk in ('frame_end_color_enabled', 'allow_partial_seam', 'end_color_glare_compression_enabled'):
+        if bk in sec:
+            sm[bk] = _require_bool(prefix, bk, sec[bk])
+    if 'frame_end_saturation_max_strength' in sec:
+        sm['frame_end_saturation_max_strength'] = _require_float(prefix, 'frame_end_saturation_max_strength', sec['frame_end_saturation_max_strength'], 0.0, 0.12)
+    if 'maximum_p95_deltaE76' in sec:
+        sm['maximum_p95_deltaE76'] = _require_float(prefix, 'maximum_p95_deltaE76', sec['maximum_p95_deltaE76'], 1.0, 5.0)
+    if 'continuity_warning_limit_deltaE76' in sec:
+        sm['continuity_warning_limit_deltaE76'] = _require_float(prefix, 'continuity_warning_limit_deltaE76', sec['continuity_warning_limit_deltaE76'], 3.0, 15.0)
+    if 'end_color_max_hue_shift_deg' in sec:
+        sm['end_color_max_hue_shift_deg'] = _require_float(prefix, 'end_color_max_hue_shift_deg', sec['end_color_max_hue_shift_deg'], 2.0, 20.0)
+    if 'width_units' in sec:
+        v = sec['width_units']
+        sm['width_units'] = None if v is None else _require_float(prefix, 'width_units', v, 0.06, 0.50)
+    if 'sigma' in sec:
+        v = sec['sigma']
+        sm['sigma'] = None if v is None else _require_float(prefix, 'sigma', v, 1.0, 8.0)
+    if 'guard_pixels' in sec:
+        v = sec['guard_pixels']
+        sm['guard_pixels'] = None if v is None else _require_int(prefix, 'guard_pixels', v, 4, 40)
+
+
+def _validate_iphone17_section(sec: Any, i17: dict[str, Any], prefix: str = 'iphone17') -> None:
+    if not isinstance(sec, dict):
+        raise ValueError(f'{prefix} section must be a JSON object')
+    unknown = sorted(set(sec) - set(i17))
+    if unknown:
+        raise ValueError(f'Unknown {prefix} key(s): {unknown}')
+    if 'camera_center_tolerance' in sec:
+        i17['camera_center_tolerance'] = _require_float(prefix, 'camera_center_tolerance', sec['camera_center_tolerance'], 0.10, 0.60)
+    if 'endcap_mid_body_quantile' in sec:
+        i17['endcap_mid_body_quantile'] = _require_float(prefix, 'endcap_mid_body_quantile', sec['endcap_mid_body_quantile'], 0.25, 0.65)
+    if 'endcap_lift_strength' in sec:
+        i17['endcap_lift_strength'] = _require_float(prefix, 'endcap_lift_strength', sec['endcap_lift_strength'], 0.0, 1.15)
+
+
 def validate_config(raw: dict[str, Any] | None) -> dict[str, Any]:
     """Validate a partial or complete backend config dict and merge with defaults."""
     base = default_config()
@@ -215,7 +355,7 @@ def validate_config(raw: dict[str, Any] | None) -> dict[str, Any]:
         return base
     if not isinstance(raw, dict):
         raise ValueError('Runtime config root must be a JSON object')
-    allowed_root = {'schema', 'pipeline', 'geometry', 'lighting', 'structure', 'seams', 'post_qa'}
+    allowed_root = {'schema', 'pipeline', 'geometry', 'lighting', 'structure', 'seams', 'iphone17', 'color_overrides', 'post_qa'}
     unknown_root = sorted(set(raw.keys()) - allowed_root)
     if unknown_root:
         raise ValueError(f'Unknown config top-level key(s): {unknown_root}')
@@ -271,70 +411,29 @@ def validate_config(raw: dict[str, Any] | None) -> dict[str, Any]:
             g['planar_perspective_min_taper_px'] = _require_float('geometry', 'planar_perspective_min_taper_px', sec['planar_perspective_min_taper_px'], 0.5, 12.0)
         if 'iphone17_back_side_target_edge_px' in sec:
             g['iphone17_back_side_target_edge_px'] = _require_float('geometry', 'iphone17_back_side_target_edge_px', sec['iphone17_back_side_target_edge_px'], 0.0, 6.0)
+        if 'back_lens_max_shift_px' in sec:
+            g['back_lens_max_shift_px'] = _require_float('geometry', 'back_lens_max_shift_px', sec['back_lens_max_shift_px'], 2.0, 24.0)
+        if 'bottom_max_stretch_ratio' in sec:
+            g['bottom_max_stretch_ratio'] = _require_float('geometry', 'bottom_max_stretch_ratio', sec['bottom_max_stretch_ratio'], 1.15, 1.8)
+        if 'bottom_max_port_width_delta' in sec:
+            g['bottom_max_port_width_delta'] = _require_float('geometry', 'bottom_max_port_width_delta', sec['bottom_max_port_width_delta'], 0.05, 0.4)
+        if 'alpha_edge_decontaminate_strength' in sec:
+            g['alpha_edge_decontaminate_strength'] = _require_float('geometry', 'alpha_edge_decontaminate_strength', sec['alpha_edge_decontaminate_strength'], 0.0, 1.0)
         for bk in (
             'separate_support_edge',
             'reconstruct_paper_tail',
             'bottom_allow_local_contrast',
             'trim_frame_stand_lip_enabled',
             'iphone17_back_side_align_enabled',
+            'back_lens_registration_enabled',
+            'alpha_edge_decontaminate_enabled',
         ):
             if bk in sec:
                 g[bk] = _require_bool('geometry', bk, sec[bk])
 
     # 3. lighting
     if 'lighting' in raw:
-        sec = raw['lighting']
-        if not isinstance(sec, dict):
-            raise ValueError('lighting section must be a JSON object')
-        unknown = sorted(set(sec) - set(base['lighting']))
-        if unknown:
-            raise ValueError(f'Unknown lighting key(s): {unknown}')
-        lt = base['lighting']
-        if 'strength_scale' in sec:
-            lt['strength_scale'] = _require_float('lighting', 'strength_scale', sec['strength_scale'], 0.5, 1.15)
-        if 'lightness_deadband' in sec:
-            db = sec['lightness_deadband']
-            if not isinstance(db, (list, tuple)) or len(db) != 2 or not all(_is_num(x) for x in db):
-                raise ValueError('lighting.lightness_deadband must be a 2-number array [start, end]')
-            lo, hi = float(db[0]), float(db[1])
-            if lo < 0.0 or hi > 10.0 or hi < lo or (hi > 0.0 and hi == lo):
-                raise ValueError('lighting.lightness_deadband requires [0, 0] or 0 <= start < end <= 10')
-            lt['lightness_deadband'] = [lo, hi]
-        if 'high_key_max_effective_darken_L' in sec:
-            lt['high_key_max_effective_darken_L'] = _require_float('lighting', 'high_key_max_effective_darken_L', sec['high_key_max_effective_darken_L'], 0.0, 4.8)
-        if 'high_key_min_p85_L' in sec:
-            lt['high_key_min_p85_L'] = _require_float('lighting', 'high_key_min_p85_L', sec['high_key_min_p85_L'], 85.0, 99.0)
-        if 'high_key_max_median_chroma' in sec:
-            lt['high_key_max_median_chroma'] = _require_float('lighting', 'high_key_max_median_chroma', sec['high_key_max_median_chroma'], 2.0, 15.0)
-        if 'high_key_anchor_percentile' in sec:
-            lt['high_key_anchor_percentile'] = _require_int('lighting', 'high_key_anchor_percentile', sec['high_key_anchor_percentile'], 50, 85)
-        if 'clipped_highlight_chroma_min_C' in sec:
-            lt['clipped_highlight_chroma_min_C'] = _require_float('lighting', 'clipped_highlight_chroma_min_C', sec['clipped_highlight_chroma_min_C'], 15.0, 45.0)
-        if 'plateau_shadow_max_lift_L' in sec:
-            lt['plateau_shadow_max_lift_L'] = _require_float('lighting', 'plateau_shadow_max_lift_L', sec['plateau_shadow_max_lift_L'], 0.0, 34.0)
-        if 'gamut_seed_quantile' in sec:
-            lt['gamut_seed_quantile'] = _require_float('lighting', 'gamut_seed_quantile', sec['gamut_seed_quantile'], 1.0, 40.0)
-        if 'gamut_seed_window' in sec:
-            win = _require_int('lighting', 'gamut_seed_window', sec['gamut_seed_window'], 3, 19)
-            if win % 2 != 1:
-                raise ValueError(f'lighting.gamut_seed_window must be an odd integer in [3, 19], got {win!r}')
-            lt['gamut_seed_window'] = win
-        if 'bright_chip_contrast_L' in sec:
-            lt['bright_chip_contrast_L'] = _require_float('lighting', 'bright_chip_contrast_L', sec['bright_chip_contrast_L'], 10.0, 45.0)
-        for bk in (
-            'high_key_neutral_darken_enabled',
-            'clipped_highlight_chroma_enabled',
-            'rear_shadow_correction_enabled',
-            'camera_metal_enabled',
-            'plateau_shadow_align_enabled',
-            'lens_rim_continuity_enabled',
-            'flash_lip_enabled',
-            'rear_rim_spots_enabled',
-            'warm_metal_mottle_filter_enabled',
-            'bright_chip_halo_guard_enabled',
-        ):
-            if bk in sec:
-                lt[bk] = _require_bool('lighting', bk, sec[bk])
+        _validate_lighting_section(raw['lighting'], base['lighting'], 'lighting')
 
     # 3b. structure
     if 'structure' in raw:
@@ -350,24 +449,41 @@ def validate_config(raw: dict[str, Any] | None) -> dict[str, Any]:
 
     # 4. seams
     if 'seams' in raw:
-        sec = raw['seams']
-        if not isinstance(sec, dict):
-            raise ValueError('seams section must be a JSON object')
-        unknown = sorted(set(sec) - set(base['seams']))
-        if unknown:
-            raise ValueError(f'Unknown seams key(s): {unknown}')
-        sm = base['seams']
-        for bk in ('frame_end_color_enabled', 'allow_partial_seam', 'end_color_glare_compression_enabled'):
-            if bk in sec:
-                sm[bk] = _require_bool('seams', bk, sec[bk])
-        if 'frame_end_saturation_max_strength' in sec:
-            sm['frame_end_saturation_max_strength'] = _require_float('seams', 'frame_end_saturation_max_strength', sec['frame_end_saturation_max_strength'], 0.0, 0.12)
-        if 'maximum_p95_deltaE76' in sec:
-            sm['maximum_p95_deltaE76'] = _require_float('seams', 'maximum_p95_deltaE76', sec['maximum_p95_deltaE76'], 1.0, 5.0)
-        if 'continuity_warning_limit_deltaE76' in sec:
-            sm['continuity_warning_limit_deltaE76'] = _require_float('seams', 'continuity_warning_limit_deltaE76', sec['continuity_warning_limit_deltaE76'], 3.0, 15.0)
-        if 'end_color_max_hue_shift_deg' in sec:
-            sm['end_color_max_hue_shift_deg'] = _require_float('seams', 'end_color_max_hue_shift_deg', sec['end_color_max_hue_shift_deg'], 2.0, 20.0)
+        _validate_seams_section(raw['seams'], base['seams'], 'seams')
+
+    # 4b. iphone17
+    if 'iphone17' in raw:
+        _validate_iphone17_section(raw['iphone17'], base['iphone17'], 'iphone17')
+
+    # 4c. color_overrides (per-color-family partial overrides for lighting / seams / iphone17)
+    if 'color_overrides' in raw:
+        co = raw['color_overrides']
+        if not isinstance(co, dict):
+            raise ValueError('color_overrides section must be a JSON object')
+        bad_fam = sorted(set(co) - set(COLOR_FAMILIES))
+        if bad_fam:
+            raise ValueError(f'Unknown color_overrides family key(s): {bad_fam}; expected subset of {list(COLOR_FAMILIES)}')
+        validated_co: dict[str, dict[str, Any]] = {}
+        for fam, patch in co.items():
+            if not isinstance(patch, dict):
+                raise ValueError(f'color_overrides.{fam} must be a JSON object')
+            bad_sec = sorted(set(patch) - set(_COLOR_OVERRIDE_SECTIONS))
+            if bad_sec:
+                raise ValueError(f'Unsupported section(s) in color_overrides.{fam}: {bad_sec}; allowed: {list(_COLOR_OVERRIDE_SECTIONS)}')
+            fam_out: dict[str, Any] = {}
+            for sec_name, sec_patch in patch.items():
+                trial = copy.deepcopy(default_config()[sec_name])
+                if sec_name == 'lighting':
+                    _validate_lighting_section(sec_patch, trial, f'color_overrides.{fam}.lighting')
+                elif sec_name == 'seams':
+                    _validate_seams_section(sec_patch, trial, f'color_overrides.{fam}.seams')
+                elif sec_name == 'iphone17':
+                    _validate_iphone17_section(sec_patch, trial, f'color_overrides.{fam}.iphone17')
+                # Keep only explicitly supplied (validated) keys in the override entry
+                fam_out[sec_name] = {k: copy.deepcopy(trial[k]) for k in sec_patch}
+            if fam_out:
+                validated_co[fam] = fam_out
+        base['color_overrides'] = validated_co
 
     # 5. post_qa
     if 'post_qa' in raw:
@@ -437,17 +553,43 @@ def load_qa_thresholds(source: Path | str | dict[str, Any] | None) -> dict[str, 
     return validate_qa_thresholds(raw)
 
 
+def resolve_for_color_family(cfg: dict[str, Any], family: str | None) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Return `(effective_cfg, applied_override)` for a detected body color family.
+
+    When *family* has no entry in ``cfg['color_overrides']``, returns a copy of
+    *cfg* unchanged and an empty dict so default runs incur zero behavioral drift.
+    """
+    overrides = cfg.get('color_overrides') or {}
+    if not family or family not in overrides or not overrides[family]:
+        return cfg, {}
+    patch = overrides[family]
+    merged = copy.deepcopy(cfg)
+    for sec_name, sec_patch in patch.items():
+        if sec_name not in _COLOR_OVERRIDE_SECTIONS:
+            continue
+        for k, v in sec_patch.items():
+            if k == 'face_strength_scale' and isinstance(v, dict):
+                base_map = dict(merged[sec_name].get(k) or {})
+                base_map.update(v)
+                merged[sec_name][k] = base_map
+            else:
+                merged[sec_name][k] = copy.deepcopy(v)
+    return merged, copy.deepcopy(patch)
+
+
 def diff_from_defaults(cfg: dict[str, Any]) -> dict[str, Any]:
     """Return only non-default overrides (concise provenance summary for protocol.json)."""
     base = default_config()
     out: dict[str, Any] = {}
-    for sec in ('pipeline', 'geometry', 'lighting', 'structure', 'seams', 'post_qa'):
+    for sec in ('pipeline', 'geometry', 'lighting', 'structure', 'seams', 'iphone17', 'post_qa'):
         sec_diff = {}
         for k, v in cfg.get(sec, {}).items():
             if v != base[sec].get(k):
                 sec_diff[k] = copy.deepcopy(v)
         if sec_diff:
             out[sec] = sec_diff
+    if cfg.get('color_overrides'):
+        out['color_overrides'] = copy.deepcopy(cfg['color_overrides'])
     return out
 
 
@@ -474,11 +616,106 @@ def build_json_schema() -> dict[str, Any]:
         else:
             qa_props[k] = {'type': 'number', 'minimum': 0.0, 'maximum': 500.0, 'default': dv}
 
+    lighting_schema = {
+        'type': 'object',
+        'description': 'Illumination strength scaling, deadband, high-key white handling, and sub-pass toggles.',
+        'additionalProperties': False,
+        'properties': {
+            'strength_scale': {'type': 'number', 'minimum': 0.5, 'maximum': 1.15, 'default': 1.0, 'description': 'Global multiplier on aluminum lightness harmonization strength[0] (clamped to [0, 1]).'},
+            'face_strength_scale': {
+                'type': 'object',
+                'default': {},
+                'additionalProperties': False,
+                'description': 'Optional per-face multipliers on lightness harmonization strength[0] (multiplied with strength_scale).',
+                'properties': {
+                    f: {'type': 'number', 'minimum': 0.5, 'maximum': 1.15}
+                    for f in _FACES
+                },
+            },
+            'lightness_deadband': {
+                'type': 'array',
+                'items': {'type': 'number', 'minimum': 0.0, 'maximum': 10.0},
+                'minItems': 2,
+                'maxItems': 2,
+                'default': [0.0, 0.0],
+                'description': 'Smoothstep [start, end] L* deadband suppressing micro-edits on already well-lit pixels.',
+            },
+            'high_key_neutral_darken_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable OPT-08 gentle target darkening on overexposed white/silver frames.'},
+            'high_key_max_effective_darken_L': {'type': 'number', 'minimum': 0.0, 'maximum': 4.8, 'default': 3.2, 'description': 'Max effective L* darkening for high-key neutral frames.'},
+            'high_key_min_p85_L': {'type': 'number', 'minimum': 85.0, 'maximum': 99.0, 'default': 93.0, 'description': 'Minimum p85 L* required to activate OPT-08 high-key neutral frame darkening.'},
+            'high_key_max_median_chroma': {'type': 'number', 'minimum': 2.0, 'maximum': 15.0, 'default': 6.5, 'description': 'Maximum median chroma allowed for OPT-08 high-key neutral frame classification.'},
+            'high_key_anchor_percentile': {'type': 'integer', 'minimum': 50, 'maximum': 85, 'default': 65, 'description': 'Source lightness percentile used as target anchor on high-key neutral frames.'},
+            'clipped_highlight_chroma_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable ALG-01 v2 chroma recovery on darkened R-clipped chromatic highlights.'},
+            'clipped_highlight_chroma_min_C': {'type': 'number', 'minimum': 15.0, 'maximum': 45.0, 'default': 24.0, 'description': 'Minimum unclipped body chroma required to activate ALG-01 v2 recovery.'},
+            'rear_shadow_correction_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable V2 rear camera-plateau shadow correction pass.'},
+            'camera_metal_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable V2 triple-camera metal surround and lens ring harmonization.'},
+            'plateau_shadow_align_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable global reference-plane cast shadow alignment on triple-camera plateaus.'},
+            'plateau_shadow_max_lift_L': {'type': 'number', 'minimum': 0.0, 'maximum': 34.0, 'default': 22.0, 'description': 'Maximum lightness lift (L*) applied by triple-camera plateau shadow alignment.'},
+            'lens_rim_continuity_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable lens bezel outer-groove continuity review pass.'},
+            'flash_lip_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable V2 flash bezel lip brightness recovery on triple-camera backs.'},
+            'rear_rim_spots_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable rear aluminum rim spot equalization.'},
+            'rear_rim_spots_sides': {
+                'type': 'array',
+                'items': {'type': 'string', 'enum': list(_RIM_SPOT_SIDES)},
+                'minItems': 1,
+                'uniqueItems': True,
+                'default': ['top'],
+                'description': 'Rear perimeter sides inspected by rear_rim_spots (default ["top"]; supports any subset of top/bottom/left/right).',
+            },
+            'rear_rim_spots_min_delta_L': {'type': 'number', 'minimum': 1.2, 'maximum': 6.0, 'default': 2.3, 'description': 'Minimum amplified dark-spot excess (L*) required to trigger rear_rim_spots equalization.'},
+            'warm_metal_mottle_filter_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable medium-scale dark mottle & fine grain smoothing on warm saturated rear plateaus.'},
+            'gamut_seed_quantile': {'type': 'number', 'minimum': 1.0, 'maximum': 40.0, 'default': 15.0, 'description': 'Robust local percentile for gamut-cap continuity propagation (suppresses grain/scuff dark halos).'},
+            'gamut_seed_window': {'type': 'integer', 'minimum': 3, 'maximum': 19, 'default': 9, 'description': 'Odd square window size (px) for robust gamut-cap seed quantile filtering.'},
+            'bright_chip_halo_guard_enabled': {'type': 'boolean', 'default': True, 'description': 'Exclude isolated high-contrast bright exposed-metal chips/scuffs (and bottom paper tail) from seeding gamut-continuity dark halos.'},
+            'bright_chip_contrast_L': {'type': 'number', 'minimum': 10.0, 'maximum': 45.0, 'default': 22.0, 'description': 'Minimum L* contrast above local metal median for isolated bright-chip halo exclusion.'},
+            'rear_upper_join_max_step_L': {'type': 'number', 'minimum': 0.8, 'maximum': 3.0, 'default': 1.25, 'description': 'Maximum added-L* step tolerated across rear upper panel join witnesses before continuity retry / degraded fallback.'},
+        },
+    }
+
+    seams_schema = {
+        'type': 'object',
+        'description': 'Four-corner UV seam matching tolerances and end-cap refinement switches.',
+        'additionalProperties': False,
+        'properties': {
+            'frame_end_color_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable post-seam broad frame end-cap color/lightness refinement.'},
+            'frame_end_saturation_max_strength': {'type': 'number', 'minimum': 0.0, 'maximum': 0.12, 'default': 0.12, 'description': 'Upper strength cap for A1.5 chromatic end-cap saturation boost (0 disables).'},
+            'maximum_p95_deltaE76': {'type': 'number', 'minimum': 1.0, 'maximum': 5.0, 'default': 2.0, 'description': 'Maximum p95 ΔE76 residual allowed across 4-corner frame UV seams.'},
+            'allow_partial_seam': {'type': 'boolean', 'default': True, 'description': 'Enable OPT-01 decoupled partial seam & end-cap color processing when one frame face has an anomaly.'},
+            'continuity_warning_limit_deltaE76': {'type': 'number', 'minimum': 3.0, 'maximum': 15.0, 'default': 8.0, 'description': 'Upper correction-step ΔE76 ceiling tolerated with a warning during UV seam corner smoothing.'},
+            'end_color_glare_compression_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable localized corner specular glare hotspot compression on dark anodized frames (L* < 55).'},
+            'end_color_max_hue_shift_deg': {'type': 'number', 'minimum': 2.0, 'maximum': 20.0, 'default': 6.0, 'description': 'Maximum hue rotation (degrees) allowed during end-cap color gamut projection on bright chromatic frames.'},
+            'width_units': {'type': ['number', 'null'], 'minimum': 0.06, 'maximum': 0.50, 'default': None, 'description': 'Optional override for UV seam blend band width in model units (null keeps model default: 0.20 Pro/ProMax, 0.18 iPhone 17).'},
+            'sigma': {'type': ['number', 'null'], 'minimum': 1.0, 'maximum': 8.0, 'default': None, 'description': 'Optional override for UV seam low-frequency sampling sigma (null keeps model default: 4.0 Pro/ProMax, 2.0 iPhone 17).'},
+            'guard_pixels': {'type': ['integer', 'null'], 'minimum': 4, 'maximum': 40, 'default': None, 'description': 'Optional override for UV seam boundary guard distance in pixels (null keeps model default: 18).'},
+        },
+    }
+
+    iphone17_schema = {
+        'type': 'object',
+        'description': 'Standard glass-back iPhone 17 calibration and end-cap harmonization knobs.',
+        'additionalProperties': False,
+        'properties': {
+            'camera_center_tolerance': {'type': 'number', 'minimum': 0.10, 'maximum': 0.60, 'default': 0.30, 'description': 'Max residual dual-lens registration center error (px) accepted by standard iPhone 17 back finish.'},
+            'endcap_mid_body_quantile': {'type': 'number', 'minimum': 0.25, 'maximum': 0.65, 'default': 0.45, 'description': 'Source lightness quantile sampled from standard iPhone 17 mid-body rails to anchor end-cap targets.'},
+            'endcap_lift_strength': {'type': 'number', 'minimum': 0.0, 'maximum': 1.15, 'default': 0.90, 'description': 'Strength multiplier for standard iPhone 17 cross-antenna frame end-cap shadow lift (0 disables).'},
+        },
+    }
+
+    color_override_entry = {
+        'type': 'object',
+        'additionalProperties': False,
+        'properties': {
+            'lighting': copy.deepcopy(lighting_schema),
+            'seams': copy.deepcopy(seams_schema),
+            'iphone17': copy.deepcopy(iphone17_schema),
+        },
+    }
+
     return {
         '$schema': 'https://json-schema.org/draft/2020-12/schema',
         '$id': f'https://phone-texture-preprocessor.local/schemas/{SCHEMA}.json',
         'title': 'Phone Texture Preprocessor Runtime Configuration',
-        'description': 'Unified backend-configurable gates, weights, and Post-QA thresholds (phone-texture-config/v1).',
+        'description': 'Unified backend-configurable gates, weights, per-color overrides, and Post-QA thresholds (phone-texture-config/v1).',
         'type': 'object',
         'additionalProperties': False,
         'properties': {
@@ -509,7 +746,7 @@ def build_json_schema() -> dict[str, Any]:
             },
             'geometry': {
                 'type': 'object',
-                'description': 'Segmentation resolution, planar perspective, and stand/paper boundary options.',
+                'description': 'Segmentation resolution, planar perspective, lens/bottom bounds, and fringe cleanup options.',
                 'additionalProperties': False,
                 'properties': {
                     'birefnet_front_max_side': {'type': 'integer', 'minimum': 512, 'maximum': 2048, 'multipleOf': 32, 'default': 1536, 'description': 'BiRefNet max inference side for front face.'},
@@ -522,43 +759,15 @@ def build_json_schema() -> dict[str, Any]:
                     'trim_frame_stand_lip_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable OPT-07 central stand-lip gray fringe trim on top/bottom frame edges.'},
                     'iphone17_back_side_align_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable standard iPhone 17 back left/right narrow-band UV edge normalization.'},
                     'iphone17_back_side_target_edge_px': {'type': 'number', 'minimum': 0.0, 'maximum': 6.0, 'default': 1.5, 'description': 'Target inset margin (px) for standard iPhone 17 back side edge normalization.'},
+                    'back_lens_registration_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable triple-camera lens registration on standardized Pro/Pro Max backs.'},
+                    'back_lens_max_shift_px': {'type': 'number', 'minimum': 2.0, 'maximum': 24.0, 'default': 8.0, 'description': 'Maximum per-axis lens shift (px) allowed before back_lens skips automatic registration.'},
+                    'bottom_max_stretch_ratio': {'type': 'number', 'minimum': 1.15, 'maximum': 1.8, 'default': 1.4, 'description': 'Maximum local horizontal stretch derivative tolerated during bottom port/hole alignment.'},
+                    'bottom_max_port_width_delta': {'type': 'number', 'minimum': 0.05, 'maximum': 0.4, 'default': 0.2, 'description': 'Maximum relative USB-C port width change fraction tolerated during bottom alignment.'},
+                    'alpha_edge_decontaminate_enabled': {'type': 'boolean', 'default': False, 'description': 'Clean lightbox white/gray fringe RGB on semi-transparent border pixels (0 < alpha < 240) without altering alpha or opaque interior.'},
+                    'alpha_edge_decontaminate_strength': {'type': 'number', 'minimum': 0.0, 'maximum': 1.0, 'default': 0.75, 'description': 'Blend strength toward nearest opaque foreground RGB for semi-transparent edge decontamination.'},
                 },
             },
-            'lighting': {
-                'type': 'object',
-                'description': 'Illumination strength scaling, deadband, high-key white handling, and sub-pass toggles.',
-                'additionalProperties': False,
-                'properties': {
-                    'strength_scale': {'type': 'number', 'minimum': 0.5, 'maximum': 1.15, 'default': 1.0, 'description': 'Global multiplier on aluminum lightness harmonization strength[0] (clamped to [0, 1]).'},
-                    'lightness_deadband': {
-                        'type': 'array',
-                        'items': {'type': 'number', 'minimum': 0.0, 'maximum': 10.0},
-                        'minItems': 2,
-                        'maxItems': 2,
-                        'default': [0.0, 0.0],
-                        'description': 'Smoothstep [start, end] L* deadband suppressing micro-edits on already well-lit pixels.',
-                    },
-                    'high_key_neutral_darken_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable OPT-08 gentle target darkening on overexposed white/silver frames.'},
-                    'high_key_max_effective_darken_L': {'type': 'number', 'minimum': 0.0, 'maximum': 4.8, 'default': 3.2, 'description': 'Max effective L* darkening for high-key neutral frames.'},
-                    'high_key_min_p85_L': {'type': 'number', 'minimum': 85.0, 'maximum': 99.0, 'default': 93.0, 'description': 'Minimum p85 L* required to activate OPT-08 high-key neutral frame darkening.'},
-                    'high_key_max_median_chroma': {'type': 'number', 'minimum': 2.0, 'maximum': 15.0, 'default': 6.5, 'description': 'Maximum median chroma allowed for OPT-08 high-key neutral frame classification.'},
-                    'high_key_anchor_percentile': {'type': 'integer', 'minimum': 50, 'maximum': 85, 'default': 65, 'description': 'Source lightness percentile used as target anchor on high-key neutral frames.'},
-                    'clipped_highlight_chroma_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable ALG-01 v2 chroma recovery on darkened R-clipped chromatic highlights.'},
-                    'clipped_highlight_chroma_min_C': {'type': 'number', 'minimum': 15.0, 'maximum': 45.0, 'default': 24.0, 'description': 'Minimum unclipped body chroma required to activate ALG-01 v2 recovery.'},
-                    'rear_shadow_correction_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable V2 rear camera-plateau shadow correction pass.'},
-                    'camera_metal_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable V2 triple-camera metal surround and lens ring harmonization.'},
-                    'plateau_shadow_align_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable global reference-plane cast shadow alignment on triple-camera plateaus.'},
-                    'plateau_shadow_max_lift_L': {'type': 'number', 'minimum': 0.0, 'maximum': 34.0, 'default': 22.0, 'description': 'Maximum lightness lift (L*) applied by triple-camera plateau shadow alignment.'},
-                    'lens_rim_continuity_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable lens bezel outer-groove continuity review pass.'},
-                    'flash_lip_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable V2 flash bezel lip brightness recovery on triple-camera backs.'},
-                    'rear_rim_spots_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable upper rear aluminum rim spot equalization.'},
-                    'warm_metal_mottle_filter_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable medium-scale dark mottle & fine grain smoothing on warm saturated rear plateaus.'},
-                    'gamut_seed_quantile': {'type': 'number', 'minimum': 1.0, 'maximum': 40.0, 'default': 15.0, 'description': 'Robust local percentile for gamut-cap continuity propagation (suppresses grain/scuff dark halos).'},
-                    'gamut_seed_window': {'type': 'integer', 'minimum': 3, 'maximum': 19, 'default': 9, 'description': 'Odd square window size (px) for robust gamut-cap seed quantile filtering.'},
-                    'bright_chip_halo_guard_enabled': {'type': 'boolean', 'default': True, 'description': 'Exclude isolated high-contrast bright exposed-metal chips/scuffs (and bottom paper tail) from seeding gamut-continuity dark halos.'},
-                    'bright_chip_contrast_L': {'type': 'number', 'minimum': 10.0, 'maximum': 45.0, 'default': 22.0, 'description': 'Minimum L* contrast above local metal median for isolated bright-chip halo exclusion.'},
-                },
-            },
+            'lighting': lighting_schema,
             'structure': {
                 'type': 'object',
                 'description': 'Side antenna and hardware structure alignment options.',
@@ -567,19 +776,14 @@ def build_json_schema() -> dict[str, Any]:
                     'rigid_middle_shift_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable OPT-06 rigid integer shift of middle button/SIM span when both side antennas share a common longitudinal shift.'},
                 },
             },
-            'seams': {
+            'seams': seams_schema,
+            'iphone17': iphone17_schema,
+            'color_overrides': {
                 'type': 'object',
-                'description': 'Four-corner UV seam matching tolerances and end-cap refinement switches.',
+                'default': {},
+                'description': 'Optional per-color-family partial overrides for lighting/seams/iphone17, applied automatically from source body Lab classification.',
                 'additionalProperties': False,
-                'properties': {
-                    'frame_end_color_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable post-seam broad frame end-cap color/lightness refinement.'},
-                    'frame_end_saturation_max_strength': {'type': 'number', 'minimum': 0.0, 'maximum': 0.12, 'default': 0.12, 'description': 'Upper strength cap for A1.5 chromatic end-cap saturation boost (0 disables).'},
-                    'maximum_p95_deltaE76': {'type': 'number', 'minimum': 1.0, 'maximum': 5.0, 'default': 2.0, 'description': 'Maximum p95 ΔE76 residual allowed across 4-corner frame UV seams.'},
-                    'allow_partial_seam': {'type': 'boolean', 'default': True, 'description': 'Enable OPT-01 decoupled partial seam & end-cap color processing when one frame face has an anomaly.'},
-                    'continuity_warning_limit_deltaE76': {'type': 'number', 'minimum': 3.0, 'maximum': 15.0, 'default': 8.0, 'description': 'Upper correction-step ΔE76 ceiling tolerated with a warning during UV seam corner smoothing.'},
-                    'end_color_glare_compression_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable localized corner specular glare hotspot compression on dark anodized frames (L* < 55).'},
-                    'end_color_max_hue_shift_deg': {'type': 'number', 'minimum': 2.0, 'maximum': 20.0, 'default': 6.0, 'description': 'Maximum hue rotation (degrees) allowed during end-cap color gamut projection on bright chromatic frames.'},
-                },
+                'properties': {fam: copy.deepcopy(color_override_entry) for fam in COLOR_FAMILIES},
             },
             'post_qa': {
                 'type': 'object',

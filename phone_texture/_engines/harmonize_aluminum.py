@@ -1288,7 +1288,7 @@ def process_view(item, target, defaults):
     if (item.get('name') == 'back' and mode == 'source_lightness'
             and 'rear_perimeter' in domain_masks
             and item.get('rear_rim_spots_enabled', True)):
-        from phone_texture.rear_rim_spots import correct as share_rim_light
+        from phone_texture.rear_rim_spots import correct as share_rim_light, correct_sides as share_rim_sides
         metal = domain_masks['rear_perimeter']
         plateau = (item.get('rear_shadow_correction') or {}).get('flat_core_bounds')
         if plateau is None and item.get('camera_metal_layout') == 'triple' and 'camera_surround' in domain_masks:
@@ -1301,13 +1301,30 @@ def process_view(item, target, defaults):
         # both domain masks. The measured step excludes the bevel below it.
         if plateau and 'camera_surround' in domain_masks:
             metal = metal | domain_masks['camera_surround']
-        change, rim_spots = share_rim_light(lab, out_lab, metal, src[..., 3],
-                                            plateau[1] if plateau else None)
-        if change is not None:
-            active, proposal = change
-            band = out_lab[:active.shape[0]]
-            band[active], limited = bounded_lab_offset(band[active], proposal)
-            rim_spots['gamut_limited_pixels'] = limited
+        rim_sides = list(item.get('rear_rim_spots_sides') or ['top'])
+        rim_min_d = float(item.get('rear_rim_spots_min_delta_L', 2.3))
+        if rim_sides == ['top']:
+            change, rim_spots = share_rim_light(
+                lab, out_lab, metal, src[..., 3],
+                plateau[1] if plateau else None,
+                min_extra_dark_L=rim_min_d,
+            )
+            if change is not None:
+                active, proposal = change
+                band = out_lab[:active.shape[0]]
+                band[active], limited = bounded_lab_offset(band[active], proposal)
+                rim_spots['gamut_limited_pixels'] = limited
+        else:
+            change, rim_spots = share_rim_sides(
+                lab, out_lab, metal, src[..., 3],
+                sides=rim_sides,
+                plateau_top=(plateau[1] if plateau else None),
+                min_extra_dark_L=rim_min_d,
+            )
+            if change is not None:
+                active, proposal = change
+                out_lab[active], limited = bounded_lab_offset(out_lab[active], proposal)
+                rim_spots['gamut_limited_pixels'] = limited
     dst = src.copy()
     converted = lab_to_rgb(out_lab)
     quantization=[]
