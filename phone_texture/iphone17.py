@@ -257,7 +257,8 @@ def run(source, work=None, output=None, *, single_name='SKU_01', device='auto', 
             verify_export(finished/'bottom.png',port_proof)
             w.save(work/'structure-checks.json',structural)
             w.save(work/'port-registration.json',port_proof)
-            aligned_camera,camera_finish=finish_back(Image.open(baseline['back']))
+            with Image.open(baseline['back']) as _bk_im, Image.open(finished/'bottom.png') as _bt_im:
+                aligned_camera,camera_finish=finish_back(_bk_im, bottom_image=_bt_im)
             aligned_camera.save(finished/'back.png')
             camera_finish['output_sha256']=w.sha(finished/'back.png')
             shutil.copy2(baseline['front'],finished/'front.png')

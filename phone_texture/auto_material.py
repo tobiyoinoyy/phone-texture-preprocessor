@@ -1264,9 +1264,16 @@ def propose_job(source,face,folder,companions=None,landmarks=None,protection_pol
             domains[-1].update(
                 gamut_continuity_step_L=(.2 if face in ('top','bottom') else .6),
                 gamut_continuity_opaque_seeds=True,
-                gamut_continuity_exclude_bright_chips=bool(lcfg['bright_chip_halo_guard_enabled']),
-                gamut_continuity_bright_chip_contrast_L=float(lcfg['bright_chip_contrast_L']),
             )
+            if name == 'main_surface':
+                # Only exclude isolated bright metal scuffs/chips on main_surface;
+                # hardware_* (e.g. sapphire Camera Control button) has genuine glass
+                # specular highlights whose continuity must stay smooth under strict
+                # 1.25 L/px hardware_*_length checks.
+                domains[-1].update(
+                    gamut_continuity_exclude_bright_chips=bool(lcfg['bright_chip_halo_guard_enabled']),
+                    gamut_continuity_bright_chip_contrast_L=float(lcfg['bright_chip_contrast_L']),
+                )
             if face in ('top', 'bottom') and name == 'main_surface':
                 # Top/bottom rails use a gentle 0.2 L/px propagation step where
                 # a single 2-4 px white scuff/ding can otherwise stamp a 40 px
@@ -1650,6 +1657,19 @@ def lighting_scope(source,face,job,folder):
         # every pixel in the adjoining pure metal, excluding exactly the
         # declared source transition support rather than a guessed wider box.
         metal=domain_mask('main_surface')
+        from .runtime_config import get_active_config
+        _lcfg_scope = get_active_config()['lighting']
+        _side_chips = np.zeros((h, w), dtype=bool)
+        if bool(_lcfg_scope['bright_chip_halo_guard_enabled']):
+            from .lighting import engine as _lighting_engine
+            _eng_scope = _lighting_engine('aluminum')
+            _side_chips = _eng_scope.isolated_bright_chips(
+                _eng_scope.rgb_to_lab(a[..., :3])[..., 0],
+                metal & (a[..., 3] >= 240),
+                contrast_L=float(_lcfg_scope['bright_chip_contrast_L']),
+            )
+            if _side_chips.any():
+                _side_chips = ndimage.binary_dilation(_side_chips, iterations=1)
         for band in view.get('antenna_boundary_bands',[]):
             name=f'antenna_{band}'
             material=domain_mask(name)
@@ -1662,6 +1682,8 @@ def lighting_scope(source,face,job,folder):
             for edge,columns in [('left',np.arange(w)<w*.22),('right',np.arange(w)>=w*.78)]:
                 witness=metal&(a[...,3]>=240)&~transition&columns[None,:]
                 witness &= (yy>=int(band_y.min())-18)&(yy<=int(band_y.max())+18)
+                if _side_chips.any() and int((witness & ~_side_chips).sum()) >= 20:
+                    witness = witness & ~_side_chips
                 key=name+'_'+edge+'_metal'
                 spec['local_checks'][key]=dict(mask=save_mask(folder/(key+'.png'),witness),
                     min_L=0,max_L=100,max_added_step_L=1.25,max_pixel_added_step_L=1.25,

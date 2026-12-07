@@ -186,7 +186,13 @@ def continue_review(case, sku, review_dir=None):
     try:
         if geometry_states['back'] != 'geometry':
             raise ValueError('背图轮廓尚未确认，无法校验双镜位置和顶边')
-        aligned_back, camera_finish = finish_back(Image.open(selected['back']))
+        _bot_path = selected.get('bottom')
+        if _bot_path is not None and Path(_bot_path).is_file():
+            with Image.open(selected['back']) as _bk_im, Image.open(_bot_path) as _bt_im:
+                aligned_back, camera_finish = finish_back(_bk_im, bottom_image=_bt_im)
+        else:
+            with Image.open(selected['back']) as _bk_im:
+                aligned_back, camera_finish = finish_back(_bk_im)
         back_edges = camera_finish.get('canvas_edge_normalization')
         back_path = review/'checks'/'back-finish.png'
         aligned_back.save(back_path)

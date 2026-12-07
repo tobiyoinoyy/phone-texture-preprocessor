@@ -11,7 +11,7 @@ def glass_edges(a):
     return measure_glass_edges(a, lens_pair(a))
 
 
-def finish_back(image):
+def finish_back(image, *, bottom_image=None):
     camera_profile = w.read(PROFILE)['camera']
     size = tuple(camera_profile['reference_size'])
     source_size = image.size
@@ -40,6 +40,20 @@ def finish_back(image):
         )
     else:
         finished, side_edges = registered, dict(applied=False, status='disabled_by_config')
+    sticker_proof = dict(applied=False, status='skipped_no_bottom_source')
+    if bottom_image is not None:
+        if gcfg['back_bottom_sticker_align_enabled']:
+            from .back_bottom_sticker import align_back_bottom_sticker
+            aligned_arr, sticker_proof = align_back_bottom_sticker(
+                np.asarray(finished.convert('RGBA')),
+                np.asarray(bottom_image.convert('RGBA')),
+                'iphone17',
+                max_shift_permille=float(gcfg['back_bottom_sticker_max_shift_permille']),
+            )
+            if sticker_proof.get('applied'):
+                finished = Image.fromarray(aligned_arr)
+        else:
+            sticker_proof = dict(applied=False, status='disabled_by_config')
     return finished, dict(
         camera,
         source_size=source_size,
@@ -48,4 +62,5 @@ def finish_back(image):
         top_after=top,
         canvas_edge_normalization=edges,
         side_edge_normalization=side_edges,
+        bottom_sticker_alignment=sticker_proof,
     )

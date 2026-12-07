@@ -3,7 +3,7 @@
 > 对应版本：**六面工坊 0.2.9 / 引擎 1.6.9**
 > 规范来源：[phone_texture/runtime_config.py](../phone_texture/runtime_config.py) · 机器校验文件：[phone_texture/config_schema.json](../phone_texture/config_schema.json)
 >
-> `config_schema.json` 是面向表单校验与 IDE 自动补全的 JSON Schema Draft 2020-12 文件（约 1,800 行，含 `color_overrides` 展开定义）；本文档是面向研发与运维的**人类可读全量索引**，涵盖全部 **8 个配置段、120 项严格校验参数 + 4 色系分层覆写**。
+> `config_schema.json` 是面向表单校验与 IDE 自动补全的 JSON Schema Draft 2020-12 文件（约 1,800 行，含 `color_overrides` 展开定义）；本文档是面向研发与运维的**人类可读全量索引**，涵盖全部 **8 个配置段、123 项严格校验参数 + 4 色系分层覆写**。
 
 ---
 
@@ -15,7 +15,7 @@
 # 导出完整 JSON Schema（供前端表单/后端校验器自动拉取）
 phone-texture config-schema
 
-# 导出全部 120 项参数的默认配置 JSON
+# 导出全部 123 项参数的默认配置 JSON
 phone-texture config-schema --defaults
 
 # 启动前离线校验配置文件（未知键/类型错误/越界均返回退出码 2）
@@ -34,13 +34,13 @@ phone-texture qa ./output_skus --model iphone17promax --config ./backend-config.
 | :--- | :---: | :--- | :---: |
 | `schema` | 1（固定） | 协议版本号，固定为 `"phone-texture-config/v1"` | — |
 | [`pipeline`](#一pipeline流程门禁降级与并发13-项) | 13 | 槽位核验、失败降级、调光挡位、保护策略、Post-QA 开关与并发 | 否 |
-| [`geometry`](#二geometry抠图透视支架镜头对齐与去泛白16-项) | 16 | BiRefNet 分辨率、透视纠偏、支架/贴纸边界、镜头偏移上限、底面弹性、边缘去泛白 | 否 |
+| [`geometry`](#二geometry抠图透视支架镜头对齐与去泛白18-项) | 18 | BiRefNet 分辨率、透视纠偏、支架/贴纸边界、镜头偏移上限、底背贴纸接缝对齐、底面弹性、边缘去泛白 | 否 |
 | [`lighting`](#三lighting光照提亮银橙专项暗晕防护与四边暗斑25-项) | 25 | 全局/按面调光系数、死区、高调银色、橙机色保、镜头阴影、露白暗晕防护、四边暗斑 | **是** |
 | [`structure`](#四structure侧框结构对齐1-项) | 1 | 侧框中段按键/卡槽刚性平移开关 | 否 |
 | [`seams`](#五seams四角-uv-接缝校色与端帽精细化10-项) | 10 | 四角 UV 接缝容差、带宽/平滑核、局部接缝兜底、端帽色偏与反光压制 | **是** |
 | [`iphone17`](#六iphone17标准版玻璃背板专属调优3-项) | 3 | 标准版双摄配准容差、中段锚点分位与端帽去暗影力度 | **是** |
 | [`color_overrides`](#七color_overrides4-色系自动分桶与分层覆写) | 4 桶 | 按源图机身色系自动覆写 `lighting` / `seams` / `iphone17` 子集 | — |
-| [`post_qa`](#八post_qa自动化视觉像素自检4-项主控--48-项阈值) | 4 + 48 | 5 维像素级视觉自检开关、审查板、门禁退出码及全部 48 项分级阈值 | 否 |
+| [`post_qa`](#八post_qa自动化视觉像素自检4-项主控--49-项阈值) | 4 + 49 | 5 维像素级视觉自检开关、审查板、门禁退出码及全部 49 项分级阈值 | 否 |
 
 ---
 
@@ -64,7 +64,7 @@ phone-texture qa ./output_skus --model iphone17promax --config ./backend-config.
 
 ---
 
-## 二、`geometry`（抠图、透视、支架、镜头对齐与去泛白，16 项）
+## 二、`geometry`（抠图、透视、支架、镜头对齐与去泛白，18 项）
 
 | 参数名 | 类型 | 默认值 | 允许范围 | 作用说明 |
 | :--- | :--- | :---: | :--- | :--- |
@@ -80,6 +80,8 @@ phone-texture qa ./output_skus --model iphone17promax --config ./backend-config.
 | `iphone17_back_side_target_edge_px` | `number` | `1.5` | `0.0 ~ 6.0` | 标准版背面左右边缘归一的目标内缩留白（px） |
 | `back_lens_registration_enabled` | `bool` | `true` | `bool` | Pro/Pro Max 标准画布三摄镜头自动配准开关 |
 | `back_lens_max_shift_px` | `number` | `8.0` | `2.0 ~ 24.0` | 三摄配准单轴允许最大偏移（px）；超限保守跳过，适当放宽至 `12~16` 可救回轻微拍偏机 |
+| `back_bottom_sticker_align_enabled` | `bool` | `true` | `bool` | 基于官方 3D GLB 底背接缝 UV 的背面底部质检标签刚性水平对齐开关（不改底面充电口/喇叭孔） |
+| `back_bottom_sticker_max_shift_permille` | `number` | `18.0` | `3.0 ~ 30.0` | 背面底部标签对齐允许的最大水平位移上限（占背图宽度的千分比，超限保守跳过） |
 | `bottom_max_stretch_ratio` | `number` | `1.4` | `1.15 ~ 1.8` | 底面接口对齐允许的最大局部水平拉伸导数（默认保留 `[0.65, 1.4]`） |
 | `bottom_max_port_width_delta` | `number` | `0.2` | `0.05 ~ 0.4` | 底面 Type-C 端口对齐后允许的最大相对宽变比例 |
 | `alpha_edge_decontaminate_enabled` | `bool` | `false` | `bool` | 半透明边沿（`0 < alpha < 240`）灯箱白/灰边去背色开关（不改 Alpha 及不透明内部） |
@@ -170,7 +172,7 @@ phone-texture qa ./output_skus --model iphone17promax --config ./backend-config.
 
 ---
 
-## 八、`post_qa`（自动化视觉像素自检：4 项主控 + 48 项阈值）
+## 八、`post_qa`（自动化视觉像素自检：4 项主控 + 49 项阈值）
 
 ### 8.1 主控开关（4 项）
 
@@ -181,7 +183,7 @@ phone-texture qa ./output_skus --model iphone17promax --config ./backend-config.
 | `strict` | `bool` | `false` | `true` 时将 `REVIEW` 视为门禁不通过 |
 | `gate_auto_exit` | `bool` | `false` | `true` 时 `phone-texture auto` 在 Post-QA 判 `FAIL`（或 `strict` 下 `REVIEW`）返回退出码 `2` |
 
-### 8.2 `post_qa.thresholds`（48 项分级阈值）
+### 8.2 `post_qa.thresholds`（49 项分级阈值）
 
 > 也可单独通过 `--qa-thresholds-json` 传入平铺 JSON，与主配置里的 `post_qa.thresholds` 自动合并。
 
@@ -242,7 +244,7 @@ phone-texture qa ./output_skus --model iphone17promax --config ./backend-config.
 | `raw_oxidized_dE_ab_exempt` | `8.0` | `0 ~ 500` | 原图已明显氧化偏色机型的跨面色差豁免门限 |
 | `raw_wb_cast_review_chroma` | `null` | `1.0 ~ 50.0` 或 `null` | 可选：原图白底灯箱彩度超过此值时产出 `REVIEW` 告警（`null` 关闭） |
 
-#### D. 批次级侧框结构错位统计门禁（6 项）
+#### D. 侧框天线与批次级结构错位门禁（7 项）
 
 | 阈值键 | 默认值 | 校验范围 | 说明 |
 | :--- | :---: | :---: | :--- |
@@ -250,8 +252,9 @@ phone-texture qa ./output_skus --model iphone17promax --config ./backend-config.
 | `side_lag_max_lag_permille` | `45` | `5 ~ 100000` | 互相关搜索的最大纵向滞后（千分比） |
 | `side_lag_pro_fail` | `18` | `1 ~ 100000` | Pro/ProMax 侧框结构错位判 `FAIL` 门限（千分比） |
 | `side_lag_pro_min_corr` | `0.8` | `0.1 ~ 1.0` | Pro/ProMax 侧框错位互相关置信度下限 |
-| `side_lag_std_fail` | `28` | `1 ~ 100000` | 标准版 iPhone 17 侧框错位判 `FAIL` 门限（千分比） |
+| `side_lag_std_fail` | `28` | `1 ~ 100000` | 标准版 iPhone 17 侧框结构错位判 `FAIL` 门限（千分比） |
 | `side_lag_std_min_corr` | `0.8` | `0.1 ~ 1.0` | 标准版侧框错位互相关置信度下限 |
+| `antenna_misalign_fail_permille` | `4.5` | `1.5 ~ 25.0` | 单台背面边框天线与左右侧框天线归一化纵坐标偏差判 `FAIL` 门限（千分比，`side_antenna_misaligned`） |
 
 ---
 

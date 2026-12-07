@@ -83,6 +83,8 @@ DEFAULT_THRESHOLDS: dict[str, Any] = {
     'side_lag_pro_min_corr': 0.80,
     'side_lag_std_fail': 28,
     'side_lag_std_min_corr': 0.80,
+    # Per-SKU direct back-rim vs side-frame antenna position alignment (‰ of phone height)
+    'antenna_misalign_fail_permille': 4.5,
 }
 
 UPSTREAM_ERROR_TOKENS = (
@@ -983,6 +985,68 @@ def assess_sku(
                 value=metrics['cross_frame'],
             ))
 
+    # 6. Direct per-SKU back-rim vs side-frame antenna position alignment gate
+    ant_limit = float(cfg['antenna_misalign_fail_permille'])
+    ant_metrics: dict[str, Any] = {}
+    if 'back' in loaded and ('left' in loaded or 'right' in loaded) and eff_model in ('iphone17', 'iphone17pro', 'iphone17promax'):
+        ant_metrics = _measure_side_antenna_alignment(
+            loaded['back'], loaded.get('left'), loaded.get('right'), eff_model,
+        )
+        if ant_metrics:
+            metrics['antenna_alignment'] = ant_metrics
+            for side in ('left', 'right'):
+                entry = ant_metrics.get(side)
+                if not entry or not entry.get('measured'):
+                    continue
+                max_d = float(entry['max_abs_delta_permille'])
+                if max_d >= ant_limit:
+                    findings.append(_finding(
+                        'side_antenna_misaligned', 'FAIL', 'structure', side, 'algorithm_defect',
+                        f'{side} 侧面天线与背面边框天线位置明显错位（上={entry["top_delta_permille"]:+.1f}‰ / 下={entry["bot_delta_permille"]:+.1f}‰，最大偏差 {max_d:.1f}‰ ≥ {ant_limit:.1f}‰）',
+                        value=entry, threshold=ant_limit,
+                    ))
+
+    # Process-provenance corroboration: if upstream structure stage explicitly blocked on an
+    # antenna position/width error and pixel measurement did NOT confirm both sides aligned,
+    # promote to hard FAIL so confirmed antenna failures never slip through as PASS.
+    if attempt is not None and attempt.get('six_faces_generated') is not False:
+        stages_ant = attempt.get('stage_status') or {}
+        if stages_ant.get('structure') in ('failed', 'blocked'):
+            ant_blocks = [
+                b for b in (attempt.get('blocked_checks') or [])
+                if isinstance(b, dict)
+                and (b.get('stage') == 'structure' or b.get('kind') == 'structure')
+                and 'antenna' in str(b.get('error') or b.get('reason') or '').lower()
+            ]
+            already_flagged_sides = {f['face'] for f in findings if f['code'] == 'side_antenna_misaligned'}
+            for blk in ant_blocks:
+                err_txt = str(blk.get('error') or blk.get('reason') or '')
+                err_lo = err_txt.lower()
+                blk_face = blk.get('face')
+                if blk_face not in ('left', 'right'):
+                    if '/left' in err_lo or ' left' in err_lo:
+                        blk_face = 'left'
+                    elif '/right' in err_lo or ' right' in err_lo:
+                        blk_face = 'right'
+                    else:
+                        blk_face = 'all'
+                if blk_face in already_flagged_sides or (blk_face == 'all' and already_flagged_sides):
+                    continue
+                sides_to_check = (blk_face,) if blk_face in ('left', 'right') else ('left', 'right')
+                all_pixel_aligned = bool(sides_to_check) and all(
+                    ant_metrics.get(s, {}).get('measured') is True
+                    and float(ant_metrics[s]['max_abs_delta_permille']) < ant_limit
+                    for s in sides_to_check
+                )
+                if not all_pixel_aligned:
+                    findings.append(_finding(
+                        'side_antenna_misaligned', 'FAIL', 'structure', blk_face, 'algorithm_defect',
+                        f'结构对齐阶段拦截天线位置/宽度异常且未能证实对齐（{err_txt[:96]}）',
+                        value={'stage_structure': stages_ant.get('structure'), 'blocked_error': err_txt},
+                        threshold=ant_limit,
+                    ))
+                    already_flagged_sides.add(blk_face)
+
     grade, attribution, face_grades = _aggregate_grade_and_attribution(findings)
     return {
         'sku': sku,
@@ -996,6 +1060,90 @@ def assess_sku(
         'process_status': (attempt or {}).get('status'),
         'stage_status': (attempt or {}).get('stage_status'),
     }
+
+
+def _measure_side_antenna_alignment(
+    back_rgba: np.ndarray,
+    left_rgba: np.ndarray | None,
+    right_rgba: np.ndarray | None,
+    model: str | None,
+) -> dict[str, Any]:
+    """Measure normalized back-rim vs side-frame antenna center offset (‰ of height)."""
+    if model not in ('iphone17', 'iphone17pro', 'iphone17promax'):
+        return {}
+    bh, bw = back_rgba.shape[:2]
+    if bh < 200 or bw < 100:
+        return {}
+    bk_im = Image.fromarray(back_rgba)
+    out: dict[str, Any] = {}
+
+    if model == 'iphone17':
+        from . import iphone17_structure
+        try:
+            rear = iphone17_structure.rear_antennas(bk_im)
+        except Exception as exc:
+            for side, s_rgba in (('left', left_rgba), ('right', right_rgba)):
+                if s_rgba is not None:
+                    out[side] = {'measured': False, 'reason': f'rear_antenna_unmeasured: {exc}'}
+            return out
+        for side, s_rgba in (('left', left_rgba), ('right', right_rgba)):
+            if s_rgba is None or side not in rear:
+                continue
+            sh, sw = s_rgba.shape[:2]
+            if sh < 200 or sw < 20:
+                out[side] = {'measured': False, 'reason': 'side_too_small'}
+                continue
+            xr_s = [int(0.30 * sw), int(0.70 * sw)]
+            try:
+                s_rows, _, _ = iphone17_structure.antenna_rows(Image.fromarray(s_rgba), xr_s, require_full_span=False)
+            except Exception as exc:
+                out[side] = {'measured': False, 'reason': f'side_antenna_unmeasured: {exc}'}
+                continue
+            r_rows = rear[side]['rows']
+            top_d = (0.5 * (s_rows[0] + s_rows[1]) / sh - 0.5 * (r_rows[0] + r_rows[1]) / bh) * 1000.0
+            bot_d = (0.5 * (s_rows[2] + s_rows[3]) / sh - 0.5 * (r_rows[2] + r_rows[3]) / bh) * 1000.0
+            out[side] = {
+                'measured': True,
+                'top_delta_permille': round(float(top_d), 2),
+                'bot_delta_permille': round(float(bot_d), 2),
+                'max_abs_delta_permille': round(float(max(abs(top_d), abs(bot_d))), 2),
+            }
+        return out
+
+    from . import auto_structure
+    mid_opaque = np.flatnonzero(back_rgba[bh // 2, :, 3] >= 200)
+    if len(mid_opaque) < 20:
+        return {}
+    for side, s_rgba in (('left', left_rgba), ('right', right_rgba)):
+        if s_rgba is None:
+            continue
+        sh, sw = s_rgba.shape[:2]
+        if sh < 200 or sw < 20:
+            out[side] = {'measured': False, 'reason': 'side_too_small'}
+            continue
+        xr_s = [int(0.30 * sw), int(0.70 * sw)]
+        try:
+            s_rows, _, _ = auto_structure.antenna_rows(Image.fromarray(s_rgba), xr_s, require_full_span=False)
+        except Exception as exc:
+            out[side] = {'measured': False, 'reason': f'side_antenna_unmeasured: {exc}'}
+            continue
+        # Physical left meets rear image right edge; physical right meets rear image left edge.
+        edge = int(mid_opaque[-1]) if side == 'left' else int(mid_opaque[0])
+        exp_w = 0.5 * ((s_rows[1] - s_rows[0]) + (s_rows[3] - s_rows[2])) * (bh / sh)
+        try:
+            r_rows, _, _, _ = auto_structure.rear_reference(bk_im, side, edge, exp_w)
+        except Exception as exc:
+            out[side] = {'measured': False, 'reason': f'rear_antenna_unmeasured: {exc}'}
+            continue
+        top_d = (0.5 * (s_rows[0] + s_rows[1]) / sh - 0.5 * (r_rows[0] + r_rows[1]) / bh) * 1000.0
+        bot_d = (0.5 * (s_rows[2] + s_rows[3]) / sh - 0.5 * (r_rows[2] + r_rows[3]) / bh) * 1000.0
+        out[side] = {
+            'measured': True,
+            'top_delta_permille': round(float(top_d), 2),
+            'bot_delta_permille': round(float(bot_d), 2),
+            'max_abs_delta_permille': round(float(max(abs(top_d), abs(bot_d))), 2),
+        }
+    return out
 
 
 def _apply_batch_statistical_checks(
@@ -1226,6 +1374,9 @@ def render_review_board(
         f = item.get('face')
         if f in existing and f not in flagged_faces:
             flagged_faces.append(f)
+    codes_preview = {item['code'] for item in (sku_record.get('findings') or [])}
+    if 'side_antenna_misaligned' in codes_preview and 'back' in existing and 'back' not in flagged_faces:
+        flagged_faces.append('back')
     if not flagged_faces:
         flagged_faces = existing[:6]
     flagged_faces = flagged_faces[:4]

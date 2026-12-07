@@ -616,4 +616,40 @@ def test_alpha_edge_decontaminate_cleans_fringe_without_touching_opaque_or_alpha
     assert int(out[32, 20, 0]) < 170
 
 
+def test_v0210_sticker_and_antenna_qa_config_knobs_and_schema_sync():
+    with pytest.raises(ValueError, match='back_bottom_sticker_align_enabled'):
+        rc.validate_config({'geometry': {'back_bottom_sticker_align_enabled': 'yes'}})
+    with pytest.raises(ValueError, match='back_bottom_sticker_max_shift_permille'):
+        rc.validate_config({'geometry': {'back_bottom_sticker_max_shift_permille': 50.0}})
+    with pytest.raises(ValueError, match='antenna_misalign_fail_permille'):
+        rc.validate_config({'post_qa': {'thresholds': {'antenna_misalign_fail_permille': 0.5}}})
+
+    cfg = rc.validate_config({
+        'geometry': {
+            'back_bottom_sticker_align_enabled': False,
+            'back_bottom_sticker_max_shift_permille': 14.0,
+        },
+        'post_qa': {
+            'thresholds': {'antenna_misalign_fail_permille': 6.0},
+        },
+    })
+    assert rc.diff_from_defaults(cfg) == {
+        'geometry': {
+            'back_bottom_sticker_align_enabled': False,
+            'back_bottom_sticker_max_shift_permille': 14.0,
+        },
+        'post_qa': {
+            'thresholds': {'antenna_misalign_fail_permille': 6.0},
+        },
+    }
+    schema_path = Path(rc.__file__).with_name('config_schema.json')
+    disk_schema = json.loads(schema_path.read_text(encoding='utf-8'))
+    assert disk_schema == rc.build_json_schema()
+    gprops = disk_schema['properties']['geometry']['properties']
+    assert 'back_bottom_sticker_align_enabled' in gprops
+    assert 'back_bottom_sticker_max_shift_permille' in gprops
+    assert 'antenna_misalign_fail_permille' in disk_schema['properties']['post_qa']['properties']['thresholds']['properties']
+
+
+
 

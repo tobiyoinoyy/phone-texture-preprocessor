@@ -485,3 +485,72 @@ def test_qa05_batch_slot_isolation_skips_bad_sku_and_runs_valid_ones(tmp_path, m
             raw_root, tmp_path / 'work_ff', tmp_path / 'out_ff', jobs=1, model='iphone17pro',
             protection_policy='none', verify_slot_consistency=True, fail_fast_slots=True, post_qa=False,
         )
+
+
+def test_post_qa_fails_directly_on_confirmed_side_antenna_misalignment(tmp_path):
+    """Confirmed back-rim vs side-frame antenna offset >= threshold must directly FAIL."""
+    sku_bad = tmp_path / 'sku_ant_bad'
+    _make_clean_sku(sku_bad, model='iphone17pro')
+    sku_ok = tmp_path / 'sku_ant_ok'
+    _make_clean_sku(sku_ok, model='iphone17pro')
+
+    def _paint_antennas(sku_dir: Path, side_shift_frac: float):
+        # Back image: paint distinct upper (y=0.088h) & lower (y=0.912h) dark antenna bars on both outer rims
+        bk = np.asarray(Image.open(sku_dir / 'back.png').convert('RGBA')).copy()
+        bh, bw = bk.shape[:2]
+        for y_frac in (0.088, 0.912):
+            y0 = int(round(y_frac * bh)) - 6
+            y1 = y0 + 14
+            bk[y0:y1, :45, :3] = [85, 55, 42]
+            bk[y0:y1, -45:, :3] = [85, 55, 42]
+        Image.fromarray(bk).save(sku_dir / 'back.png')
+
+        # Left & right side images: paint matching antenna bands shifted by side_shift_frac
+        for side in ('left', 'right'):
+            sm = np.asarray(Image.open(sku_dir / f'{side}.png').convert('RGBA')).copy()
+            sh, sw = sm.shape[:2]
+            for y_frac, delta in ((0.088, side_shift_frac), (0.912, 0.0)):
+                y0 = int(round((y_frac + delta) * sh)) - 6
+                y1 = y0 + 14
+                sm[y0:y1, :, :3] = [85, 55, 42]
+            Image.fromarray(sm).save(sku_dir / f'{side}.png')
+
+    _paint_antennas(sku_ok, side_shift_frac=0.0005)   # +0.5‰ -> aligned PASS
+    _paint_antennas(sku_bad, side_shift_frac=-0.016)  # -16.0‰ -> clearly misaligned FAIL
+
+    rec_ok = post_qa.assess_sku('sku_ant_ok', sku_ok, model='iphone17pro')
+    assert rec_ok['grade'] == 'PASS', rec_ok['findings']
+    assert rec_ok['metrics']['antenna_alignment']['left']['measured'] is True
+    assert rec_ok['metrics']['antenna_alignment']['left']['max_abs_delta_permille'] < 2.0
+
+    rec_bad = post_qa.assess_sku('sku_ant_bad', sku_bad, model='iphone17pro')
+    assert rec_bad['grade'] == 'FAIL'
+    assert rec_bad['attribution'] == 'algorithm_defect'
+    ant_codes = [f for f in rec_bad['findings'] if f['code'] == 'side_antenna_misaligned']
+    assert len(ant_codes) == 2
+    assert {f['face'] for f in ant_codes} == {'left', 'right'}
+    assert all(f['severity'] == 'FAIL' and f['category'] == 'structure' for f in ant_codes)
+
+    # Raising threshold above 16‰ allows override testing via config
+    rec_relaxed = post_qa.assess_sku(
+        'sku_ant_bad', sku_bad, model='iphone17pro',
+        thresholds={'antenna_misalign_fail_permille': 20.0},
+    )
+    assert not any(f['code'] == 'side_antenna_misaligned' for f in rec_relaxed['findings'])
+
+    # Process-provenance fallback: structure=failed with Antenna block promotes to FAIL when unmeasured,
+    # but does NOT false-FAIL when pixels confirm both sides are aligned!
+    attempt_ant_blocked = {
+        'six_faces_generated': True,
+        'stage_status': {'geometry': 'complete', 'lighting': 'complete', 'structure': 'failed', 'seam': 'complete'},
+        'blocked_checks': [{'stage': 'structure', 'kind': 'structure', 'error': 'Antenna position/width mismatch: sku/left/right_end'}],
+    }
+    sku_plain = tmp_path / 'sku_plain_unmeasured'
+    _make_clean_sku(sku_plain, model='iphone17pro')
+    rec_prov_fail = post_qa.assess_sku('sku_plain_unmeasured', sku_plain, model='iphone17pro', attempt=attempt_ant_blocked)
+    assert rec_prov_fail['grade'] == 'FAIL'
+    assert any(f['code'] == 'side_antenna_misaligned' for f in rec_prov_fail['findings'])
+
+    rec_prov_ok = post_qa.assess_sku('sku_ant_ok', sku_ok, model='iphone17pro', attempt=attempt_ant_blocked)
+    assert rec_prov_ok['grade'] == 'PASS', rec_prov_ok['findings']
+

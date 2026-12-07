@@ -73,6 +73,8 @@ def default_config() -> dict[str, Any]:
             'iphone17_back_side_target_edge_px': 1.5,
             'back_lens_registration_enabled': True,
             'back_lens_max_shift_px': 8.0,
+            'back_bottom_sticker_align_enabled': True,
+            'back_bottom_sticker_max_shift_permille': 18.0,
             'bottom_max_stretch_ratio': 1.4,
             'bottom_max_port_width_delta': 0.2,
             'alpha_edge_decontaminate_enabled': False,
@@ -224,6 +226,8 @@ def validate_qa_thresholds(raw: dict[str, Any]) -> dict[str, Any]:
             out[k] = _require_float('post_qa.thresholds', k, v, -80.0, 0.0)
         elif k in ('side_lag_pro_min_corr', 'side_lag_std_min_corr'):
             out[k] = _require_float('post_qa.thresholds', k, v, 0.1, 1.0)
+        elif k == 'antenna_misalign_fail_permille':
+            out[k] = _require_float('post_qa.thresholds', k, v, 1.5, 25.0)
         elif isinstance(default_v, (int, float)):
             out[k] = _require_float('post_qa.thresholds', k, v, 0.0, 500.0)
         else:
@@ -413,6 +417,8 @@ def validate_config(raw: dict[str, Any] | None) -> dict[str, Any]:
             g['iphone17_back_side_target_edge_px'] = _require_float('geometry', 'iphone17_back_side_target_edge_px', sec['iphone17_back_side_target_edge_px'], 0.0, 6.0)
         if 'back_lens_max_shift_px' in sec:
             g['back_lens_max_shift_px'] = _require_float('geometry', 'back_lens_max_shift_px', sec['back_lens_max_shift_px'], 2.0, 24.0)
+        if 'back_bottom_sticker_max_shift_permille' in sec:
+            g['back_bottom_sticker_max_shift_permille'] = _require_float('geometry', 'back_bottom_sticker_max_shift_permille', sec['back_bottom_sticker_max_shift_permille'], 3.0, 30.0)
         if 'bottom_max_stretch_ratio' in sec:
             g['bottom_max_stretch_ratio'] = _require_float('geometry', 'bottom_max_stretch_ratio', sec['bottom_max_stretch_ratio'], 1.15, 1.8)
         if 'bottom_max_port_width_delta' in sec:
@@ -426,6 +432,7 @@ def validate_config(raw: dict[str, Any] | None) -> dict[str, Any]:
             'trim_frame_stand_lip_enabled',
             'iphone17_back_side_align_enabled',
             'back_lens_registration_enabled',
+            'back_bottom_sticker_align_enabled',
             'alpha_edge_decontaminate_enabled',
         ):
             if bk in sec:
@@ -613,6 +620,14 @@ def build_json_schema() -> dict[str, Any]:
             qa_props[k] = {'type': 'number', 'minimum': -80.0, 'maximum': 0.0, 'default': dv}
         elif k in ('side_lag_pro_min_corr', 'side_lag_std_min_corr'):
             qa_props[k] = {'type': 'number', 'minimum': 0.1, 'maximum': 1.0, 'default': dv}
+        elif k == 'antenna_misalign_fail_permille':
+            qa_props[k] = {
+                'type': 'number',
+                'minimum': 1.5,
+                'maximum': 25.0,
+                'default': dv,
+                'description': 'Max allowed normalized Y offset (permille of height) between back-rim and side-frame antennas before hard FAIL (side_antenna_misaligned).',
+            }
         else:
             qa_props[k] = {'type': 'number', 'minimum': 0.0, 'maximum': 500.0, 'default': dv}
 
@@ -761,6 +776,8 @@ def build_json_schema() -> dict[str, Any]:
                     'iphone17_back_side_target_edge_px': {'type': 'number', 'minimum': 0.0, 'maximum': 6.0, 'default': 1.5, 'description': 'Target inset margin (px) for standard iPhone 17 back side edge normalization.'},
                     'back_lens_registration_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable triple-camera lens registration on standardized Pro/Pro Max backs.'},
                     'back_lens_max_shift_px': {'type': 'number', 'minimum': 2.0, 'maximum': 24.0, 'default': 8.0, 'description': 'Maximum per-axis lens shift (px) allowed before back_lens skips automatic registration.'},
+                    'back_bottom_sticker_align_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable 3D-UV-calibrated rigid horizontal alignment of lower-back QC sticker to meet bottom.png continuously along the back-bottom seam.'},
+                    'back_bottom_sticker_max_shift_permille': {'type': 'number', 'minimum': 3.0, 'maximum': 30.0, 'default': 18.0, 'description': 'Maximum horizontal shift (permille of back width) permitted for back-to-bottom QC sticker seam alignment.'},
                     'bottom_max_stretch_ratio': {'type': 'number', 'minimum': 1.15, 'maximum': 1.8, 'default': 1.4, 'description': 'Maximum local horizontal stretch derivative tolerated during bottom port/hole alignment.'},
                     'bottom_max_port_width_delta': {'type': 'number', 'minimum': 0.05, 'maximum': 0.4, 'default': 0.2, 'description': 'Maximum relative USB-C port width change fraction tolerated during bottom alignment.'},
                     'alpha_edge_decontaminate_enabled': {'type': 'boolean', 'default': False, 'description': 'Clean lightbox white/gray fringe RGB on semi-transparent border pixels (0 < alpha < 240) without altering alpha or opaque interior.'},

@@ -192,6 +192,18 @@
           "default": 8.0,
           "description": "Maximum per-axis lens shift (px) allowed before back_lens skips automatic registration."
         },
+        "back_bottom_sticker_align_enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable 3D-UV-calibrated rigid horizontal alignment of lower-back QC sticker to meet bottom.png continuously along the back-bottom seam."
+        },
+        "back_bottom_sticker_max_shift_permille": {
+          "type": "number",
+          "minimum": 3.0,
+          "maximum": 30.0,
+          "default": 18.0,
+          "description": "Maximum horizontal shift (permille of back width) permitted for back-to-bottom QC sticker seam alignment."
+        },
         "bottom_max_stretch_ratio": {
           "type": "number",
           "minimum": 1.15,
@@ -2185,6 +2197,13 @@
               "minimum": 0.1,
               "maximum": 1.0,
               "default": 0.8
+            },
+            "antenna_misalign_fail_permille": {
+              "type": "number",
+              "minimum": 1.5,
+              "maximum": 25.0,
+              "default": 4.5,
+              "description": "Max allowed normalized Y offset (permille of height) between back-rim and side-frame antennas before hard FAIL (side_antenna_misaligned)."
             }
           }
         }

@@ -13,7 +13,7 @@ from PIL import Image
 STANDARD_BACK_SIZE = {'iphone17pro': (1000, 2080), 'iphone17promax': (1080, 2254)}
 
 
-def standardize(source, target, model, *, plateau_source=None):
+def standardize(source, target, model, *, plateau_source=None, bottom_source=None):
     """Write the standard-size back; premultiplied resampling keeps rim colour.
 
     The camera lenses are then registered to the model's standard positions
@@ -21,6 +21,10 @@ def standardize(source, target, model, *, plateau_source=None):
     When *plateau_source* (the pre-lighting back PNG) is supplied, lens
     registration can fall back to its unflattened bevel contrast if lighting
     softened the plateau top edge.
+    When *bottom_source* (the finalized bottom PNG) is supplied and
+    ``geometry.back_bottom_sticker_align_enabled`` is True, the lower-back QC
+    sticker is rigidly aligned to meet the bottom sticker continuously along
+    the 3D mesh seam.
     """
     size = STANDARD_BACK_SIZE.get(model)
     if size is None:
@@ -56,9 +60,24 @@ def standardize(source, target, model, *, plateau_source=None):
         registered = np.asarray(resized)
         lens_proof = dict(method='three_glass_edges_plateau_bounded_v3', model=model,
                           applied=False, verified=True, reason='disabled_by_config')
+    sticker_proof = dict(applied=False, status='skipped_no_bottom_source')
+    if bottom_source is not None:
+        if gcfg['back_bottom_sticker_align_enabled']:
+            from .back_bottom_sticker import align_back_bottom_sticker
+            with Image.open(bottom_source) as bot_im:
+                bot_rgba = np.asarray(bot_im.convert('RGBA'))
+            registered, sticker_proof = align_back_bottom_sticker(
+                registered,
+                bot_rgba,
+                model,
+                max_shift_permille=float(gcfg['back_bottom_sticker_max_shift_permille']),
+            )
+        else:
+            sticker_proof = dict(applied=False, status='disabled_by_config')
     Image.fromarray(registered).save(Path(target))
     return dict(method='premultiplied_lanczos_fixed_model_canvas', model=model,
                 source_size=list(original), output_size=list(size),
                 scale_x=size[0]/original[0], scale_y=size[1]/original[1],
                 top_rail=rail, canvas_edge_normalization=edges, lens_registration=lens_proof,
+                bottom_sticker_alignment=sticker_proof,
                 back_ready_for_backfill=rail['verified'] and lens_proof.get('verified',False))

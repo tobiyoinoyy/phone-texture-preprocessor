@@ -803,7 +803,13 @@ def _finalize_and_publish(ctx):
         dest = final_staged / (face + '.png')
         if face == 'back':
             from .back_canvas import standardize
-            back_canvas_proof = standardize(source, dest, ctx.model, plateau_source=ctx.files['back'])
+            back_canvas_proof = standardize(
+                source,
+                dest,
+                ctx.model,
+                plateau_source=ctx.files['back'],
+                bottom_source=ctx.selected.get('bottom'),
+            )
             back_canvas_proof['source_sha256'] = w.sha(source)
             rail = back_canvas_proof.get('top_rail') or {}
             if rail.get('verified') is False:
