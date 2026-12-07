@@ -204,3 +204,34 @@ def test_edges_snaps_inner_chamfer_inward_jump_back_to_outer_bezel():
     assert int(stable.sum()) == 360
     assert float(hi[arc_deg].min()) > 111.8
     assert float(np.max(np.abs(hi - np.median(hi)))) < 2.0
+
+
+def test_edges_snaps_shadowed_inner_ring_outward_spike_back_to_inner_rim():
+    h, w = 320, 320
+    cx, cy, r = 160.0, 160.0, 96.0
+    yy, xx = np.ogrid[:h, :w]
+    dist = np.hypot(xx - cx, yy - cy)
+    ang = np.rad2deg(np.arctan2(yy - cy, xx - cx)) % 360
+    light = np.full((h, w), 22.0, dtype=np.float32)
+    # Dark outer joint at r=110..113, dark-anodized metal ring r=96..110, black glass r<96.
+    light[(dist >= 110.0) & (dist <= 113.0)] = 8.0
+    light[(dist >= 96.0) & (dist < 110.0)] = 28.0
+    light[dist < 96.0] = 2.0
+    # Over narrow shadowed arcs (e.g. 1-2 o'clock on dark blue Pro Max), a dark
+    # groove inside the metal ring dips < 12 L* between the inner anodized lip
+    # (r=96..98) and the brighter outer bevel (r=101..110), which previously caused
+    # the valley repicker to jump `lo` outward by +4..+6 px and carve black dots.
+    arc = ((ang >= 290) & (ang <= 293)) | ((ang >= 303) & (ang <= 311)) | ((ang >= 324) & (ang <= 331))
+    light[arc & (dist >= 96.0) & (dist < 98.2)] = 21.0
+    light[arc & (dist >= 98.2) & (dist < 100.8)] = 9.0
+    light[arc & (dist >= 100.8) & (dist < 110.0)] = 26.0
+
+    lo, hi, stable = camera_metal._edges(light, [cx, cy, r])
+    arc_deg = (
+        ((camera_metal.ANGLES >= 290) & (camera_metal.ANGLES <= 293))
+        | ((camera_metal.ANGLES >= 303) & (camera_metal.ANGLES <= 311))
+        | ((camera_metal.ANGLES >= 324) & (camera_metal.ANGLES <= 331))
+    )
+    assert int(stable.sum()) == 360
+    assert float(lo[arc_deg].max()) < 97.5
+    assert float(np.max(np.abs(lo - np.median(lo)))) < 2.0
