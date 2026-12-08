@@ -1,5 +1,23 @@
 # 更新记录
 
+## 六面工坊 0.2.11 — 2026-12-08
+
+产品版本 **0.2.11**，处理引擎与插件版本 **1.6.11**。
+
+### 镜头周圈防发白调参接口、补彩防过冲与只读观测（阶段 1）
+- **开放 7 项镜头周圈阴影与发白治理参数（`phone-texture-config/v1` 扩展至 138 项，`lighting` 扩展至 40 项，全部支持 `color_overrides` 四色系分层覆写）**：
+  - `lighting.rear_shadow_strength`（默认 `1.0`，`0.0 ~ 1.0`）：镜头主阴影提亮场缩放系数
+  - `lighting.rear_shadow_max_lift_L`（默认 `35.0`，`0.0 ~ 35.0`）：镜头阴影单像素提亮上限（`L*`）
+  - `lighting.rear_shadow_joint_strength`（默认 `1.0`，`0.0 ~ 1.0`）：贴镜圈 `0~12px` 窄缝 `p75` 额外提亮权重
+  - `lighting.lens_exterior_strength`（默认 `1.0`，`0.0 ~ 1.0`）：`camera_metal._align_exterior` 与 `lens_exterior.lift` 镜头外圈二次提亮强度
+  - `lighting.lens_shadow_target_offset_L`（默认 `0.0`，`-3.0 ~ +1.5`）：`rear_shadow` 与 `plateau_shadow_align` 参考平面目标明度偏置
+  - `lighting.lens_halo_chroma_recovery`（默认 `0.0`，`0.0 ~ 1.0`）：彩色机身镜头深影提亮区低频 `a*/b*` 彩度补回强度（保护高频划痕与中性银色）
+  - `lighting.lens_halo_overshoot_pullback`（默认 `0.0`，`0.0 ~ 1.0`）：镜头外圈明度过冲柔和回压强度（仅回调被额外提亮且高于凸台的区域，不低于源图 `L*` 且保护真实亮磕碰）
+- **默认零改动兼容**：所有参数默认保持现网行为，三色实机核验与 `v0.2.10` **0 像素差异**；上线后可直接通过 `color_overrides.dark_anodized / warm_saturated` 独立灰度调优，不影响银色机身。
+- **新增只读观测指标（不触发 `FAIL` 拦截）**：`camera_metal.lens_halo_metrics` 与 `post_qa.back_health.lens_halo` 同步输出镜头外圈相对周边凸台的 `dL_p50 / dL_p90 / dC_p50`。
+
+验证：三套自动化测试共 **1,409 项通过、0 失败**（3 项跳过）；深蓝/橙/银 3 台实机样本默认配置 **0 像素差异**，试调参数可显著收敛深蓝外圈彩度塌陷与明度过冲。
+
 ## 六面工坊 0.2.10 — 2026-12-08
 
 产品版本 **0.2.10**，处理引擎与插件版本 **1.6.10**。

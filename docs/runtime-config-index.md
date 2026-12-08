@@ -1,6 +1,6 @@
 # 后台运行配置全量索引（`phone-texture-config/v1`）
 
-> 对应版本：**六面工坊 0.2.10 / 引擎 1.6.10**
+> 对应版本：**六面工坊 0.2.11 / 引擎 1.6.11**
 > 规范来源：[phone_texture/runtime_config.py](../phone_texture/runtime_config.py) · 机器校验文件：[phone_texture/config_schema.json](../phone_texture/config_schema.json)
 >
 > `config_schema.json` 是面向表单校验与 IDE 自动补全的 JSON Schema Draft 2020-12 文件（含 `color_overrides` 展开定义）；本文档是面向研发与运维的**人类可读全量索引**，涵盖全部 **8 个配置段、138 项严格校验参数 + 4 色系分层覆写**。
