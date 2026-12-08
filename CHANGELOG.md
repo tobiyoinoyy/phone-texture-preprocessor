@@ -1,5 +1,25 @@
 # 更新记录
 
+## 六面工坊 0.2.10 — 2026-12-08
+
+产品版本 **0.2.10**，处理引擎与插件版本 **1.6.10**。
+
+### 3D 接缝精度、后置 QA 拦截与视觉质量修复
+- **底背质检标签 3D 接缝刚性对齐（`phone_texture/back_bottom_sticker.py`）**：基于官方 GLB 底背接缝 UV 与 5.0 mm 尾带双平行边亚像素拟合，在不改动 `bottom.png`（保护充电口/喇叭孔/螺丝物理位置）的前提下，仅在 `back.png` 底部贴纸区域做刚性水平平移（上方 71.5% 镜头/苹果标、左右边框与 Alpha 100% 逐像素不变）；iPhone 17（9/9）与 Pro Max（5/5）3D 接缝残差全部收敛至 **`[-1.0‰, +0.3‰]`**。
+- **侧框天线错位 Post-QA 硬拦截（`post_qa.py` -> `side_antenna_misaligned`）**：新增单台级背框-侧框天线纵坐标偏差直测与过程证据协同兜底；80 台全量标定对齐误差 `≤ 1.26‰` vs 错位机 `18.59‰`，超阈值直接标记 **`FAIL`** 并生成含 `left + right + back` 的审查板（历史 60/60 台 0 误报）。
+- **右侧按键高光暗端帽回归修复（`auto_material.py`）**：将 `gamut_continuity_exclude_bright_chips` 严格限定于 `main_surface`（排除 `hardware_*` 按键域，避免蓝宝石相机控制键正常高光触发 `1.25 L` 回退暗端帽），并同步在侧框天线连续性见证中排除纯源图露白磕碰点。
+- **深色机身镜头内圈黑点修复（`camera_metal._edges`）**：新增 65° 内圈中值轮廓回弹保护，修复暗蓝阴影下金属环凹槽误触发谷底重选导致内缘外跳 `+4.2~5.9 px` 形成黑块的问题；3 颗镜头黑玻璃相对原图差值保持 `0`。
+- **侧框自适应保边粗糙纹理抑制（`phone_texture/side_mottle.py`）**：接入 Pro/Pro Max（`stage_processing.py`）与标准版 iPhone 17（`iphone17.py`）；仅在源图沿侧框纵向高频粗糙度超阈值时触发（光滑机身 0 字节改动），在抑制砂纸感颗粒与 `R=255` 色域菱形的同时，完整保留真实斜向划痕、露白掉漆、天线、按键凹槽及蓝宝石相机控制键。
+
+### 后台运行配置扩展至 131 项参数（`phone-texture-config/v1`）
+- **新增 11 项严格校验参数**（同步更新 `config_schema.json` 与 [docs/runtime-config-index.md](docs/runtime-config-index.md)，其中 8 项 `lighting.*` 同步支持 `color_overrides` 四色系分层覆写）：
+  - `geometry.back_bottom_sticker_align_enabled` / `geometry.back_bottom_sticker_max_shift_permille`
+  - `post_qa.thresholds.antenna_misalign_fail_permille`
+  - `lighting.camera_ring_inner_spike_guard_enabled` / `lighting.camera_ring_inner_spike_max_jump_px`
+  - `lighting.side_mottle_filter_enabled` / `side_mottle_trigger_rms_L` / `side_mottle_fine_strength` / `side_mottle_mid_strength` / `side_mottle_chroma_strength` / `side_mottle_edge_guard_L`
+
+验证：三套自动化测试共 **1,406 项通过、0 失败、0 告警**（3 项跳过）；随机 20 台三机型复验中 Pro Max **5/5 PASS**、iPhone 17 **9/9 PASS**、Pro 正常机 **5/5 PASS** 且天线错位机精确拦截为 **`FAIL（side_antenna_misaligned）`**；历史 60 台 Post-QA **60/60 PASS（0 误报）**。
+
 ## 六面工坊 0.2.9 — 2026-12-04
 
 产品版本 **0.2.9**，处理引擎与插件版本 **1.6.9**。
