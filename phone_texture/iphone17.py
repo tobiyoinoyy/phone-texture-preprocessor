@@ -138,6 +138,9 @@ def light_face(source, face, work, light, structure):
     after=np.asarray(Image.open(dest).convert('RGBA'))
     delta=lightness(after[...,:3])-lightness(before[...,:3])
     if abs(delta[allowed]).max()>35.5:raise ValueError('Standard illumination exceeded the frozen source correction limit')
+    if face in ('left', 'right'):
+        from . import side_mottle
+        check['side_mottle'] = side_mottle.apply_to_file(source, dest, assets)
     check.update(visual_approved=False,max_lightness_shift=float(abs(delta[allowed]).max()),
         material_notes=proof.get('material_notes',[]),material_domains=[d['name'] for d in spec['views'][0]['domains']])
     return check

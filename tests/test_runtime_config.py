@@ -651,5 +651,51 @@ def test_v0210_sticker_and_antenna_qa_config_knobs_and_schema_sync():
     assert 'antenna_misalign_fail_permille' in disk_schema['properties']['post_qa']['properties']['thresholds']['properties']
 
 
+def test_camera_ring_spike_guard_and_side_mottle_config_knobs_validation_and_schema():
+    # Reject invalid types / out-of-range values for all 8 new lighting knobs
+    for bad_lighting in (
+        {'camera_ring_inner_spike_guard_enabled': 1},
+        {'camera_ring_inner_spike_max_jump_px': 0.1},
+        {'camera_ring_inner_spike_max_jump_px': 10.0},
+        {'side_mottle_filter_enabled': 'true'},
+        {'side_mottle_trigger_rms_L': 0.1},
+        {'side_mottle_fine_strength': 1.5},
+        {'side_mottle_mid_strength': -0.1},
+        {'side_mottle_chroma_strength': 2.0},
+        {'side_mottle_edge_guard_L': 2.0},
+    ):
+        with pytest.raises(ValueError):
+            rc.validate_config({'lighting': bad_lighting})
+
+    overrides = {
+        'camera_ring_inner_spike_guard_enabled': False,
+        'camera_ring_inner_spike_max_jump_px': 2.2,
+        'side_mottle_filter_enabled': True,
+        'side_mottle_trigger_rms_L': 2.1,
+        'side_mottle_fine_strength': 0.70,
+        'side_mottle_mid_strength': 0.60,
+        'side_mottle_chroma_strength': 0.50,
+        'side_mottle_edge_guard_L': 12.0,
+    }
+    cfg = rc.validate_config({
+        'lighting': overrides,
+        'color_overrides': {
+            'warm_saturated': {'lighting': {'side_mottle_fine_strength': 0.90}},
+        },
+    })
+    assert rc.diff_from_defaults(cfg)['lighting'] == {
+        k: v for k, v in overrides.items() if k != 'side_mottle_filter_enabled'
+    }
+    assert cfg['color_overrides']['warm_saturated']['lighting']['side_mottle_fine_strength'] == 0.90
+
+    schema_path = Path(rc.__file__).with_name('config_schema.json')
+    disk_schema = json.loads(schema_path.read_text(encoding='utf-8'))
+    assert disk_schema == rc.build_json_schema()
+    lprops = disk_schema['properties']['lighting']['properties']
+    for k in overrides:
+        assert k in lprops
+        assert k in disk_schema['properties']['color_overrides']['properties']['warm_saturated']['properties']['lighting']['properties']
+
+
 
 

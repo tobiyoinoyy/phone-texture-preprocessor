@@ -235,3 +235,9 @@ def test_edges_snaps_shadowed_inner_ring_outward_spike_back_to_inner_rim():
     assert int(stable.sum()) == 360
     assert float(lo[arc_deg].max()) < 97.5
     assert float(np.max(np.abs(lo - np.median(lo)))) < 2.0
+
+    # Runtime config toggle cleanly disables the inner-rim spike guard when requested.
+    from phone_texture import runtime_config as rc
+    with rc.use_config({'lighting': {'camera_ring_inner_spike_guard_enabled': False}}):
+        lo_off, _, _ = camera_metal._edges(light, [cx, cy, r])
+    assert float(lo_off[arc_deg].max()) > 99.0

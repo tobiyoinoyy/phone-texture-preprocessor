@@ -553,10 +553,18 @@ def _run_face_lighting(ctx, face, light_dir):
         row['optional_bottom_candidate_rejection'] = rejection
     if face in ctx.checks and assets.name != face:
         _alias_canonical_material_assets(ctx, face, assets)
-    w.clone_file(ctx.selected[face], light_dir / (face + '.png'))
-    if w.sha(light_dir / (face + '.png')) != w.sha(ctx.selected[face]):
+    lit_out = light_dir / (face + '.png')
+    w.clone_file(ctx.selected[face], lit_out)
+    if w.sha(lit_out) != w.sha(ctx.selected[face]):
         raise ValueError('Selected lighting stage changed during copy')
-    ctx.selected[face] = light_dir / (face + '.png')
+    if face in ('left', 'right') and face in ctx.checks:
+        from . import side_mottle
+        canonical_assets = ctx.case / 'work/material-inputs' / face
+        mottle_proof = side_mottle.apply_to_file(ctx.files[face], lit_out, canonical_assets)
+        ctx.checks[face]['side_mottle'] = mottle_proof
+        if mottle_proof.get('status') == 'applied':
+            row.update(lighting_sha256=w.sha(lit_out), lighting_file=str(lit_out))
+    ctx.selected[face] = lit_out
     ctx.selected_hashes[face] = w.sha(ctx.selected[face])
 
 

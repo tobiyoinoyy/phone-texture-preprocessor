@@ -93,6 +93,8 @@ def default_config() -> dict[str, Any]:
             'clipped_highlight_chroma_min_C': 24.0,
             'rear_shadow_correction_enabled': True,
             'camera_metal_enabled': True,
+            'camera_ring_inner_spike_guard_enabled': True,
+            'camera_ring_inner_spike_max_jump_px': 1.5,
             'plateau_shadow_align_enabled': True,
             'plateau_shadow_max_lift_L': 22.0,
             'lens_rim_continuity_enabled': True,
@@ -101,6 +103,12 @@ def default_config() -> dict[str, Any]:
             'rear_rim_spots_sides': ['top'],
             'rear_rim_spots_min_delta_L': 2.3,
             'warm_metal_mottle_filter_enabled': True,
+            'side_mottle_filter_enabled': True,
+            'side_mottle_trigger_rms_L': 1.65,
+            'side_mottle_fine_strength': 0.85,
+            'side_mottle_mid_strength': 0.75,
+            'side_mottle_chroma_strength': 0.72,
+            'side_mottle_edge_guard_L': 10.0,
             'gamut_seed_quantile': 15.0,
             'gamut_seed_window': 9,
             'bright_chip_halo_guard_enabled': True,
@@ -294,16 +302,30 @@ def _validate_lighting_section(sec: Any, lt: dict[str, Any], prefix: str = 'ligh
         lt['rear_rim_spots_sides'] = list(sides)
     if 'rear_rim_spots_min_delta_L' in sec:
         lt['rear_rim_spots_min_delta_L'] = _require_float(prefix, 'rear_rim_spots_min_delta_L', sec['rear_rim_spots_min_delta_L'], 1.2, 6.0)
+    if 'camera_ring_inner_spike_max_jump_px' in sec:
+        lt['camera_ring_inner_spike_max_jump_px'] = _require_float(prefix, 'camera_ring_inner_spike_max_jump_px', sec['camera_ring_inner_spike_max_jump_px'], 0.5, 6.0)
+    if 'side_mottle_trigger_rms_L' in sec:
+        lt['side_mottle_trigger_rms_L'] = _require_float(prefix, 'side_mottle_trigger_rms_L', sec['side_mottle_trigger_rms_L'], 0.5, 6.0)
+    if 'side_mottle_fine_strength' in sec:
+        lt['side_mottle_fine_strength'] = _require_float(prefix, 'side_mottle_fine_strength', sec['side_mottle_fine_strength'], 0.0, 1.0)
+    if 'side_mottle_mid_strength' in sec:
+        lt['side_mottle_mid_strength'] = _require_float(prefix, 'side_mottle_mid_strength', sec['side_mottle_mid_strength'], 0.0, 1.0)
+    if 'side_mottle_chroma_strength' in sec:
+        lt['side_mottle_chroma_strength'] = _require_float(prefix, 'side_mottle_chroma_strength', sec['side_mottle_chroma_strength'], 0.0, 1.0)
+    if 'side_mottle_edge_guard_L' in sec:
+        lt['side_mottle_edge_guard_L'] = _require_float(prefix, 'side_mottle_edge_guard_L', sec['side_mottle_edge_guard_L'], 4.0, 25.0)
     for bk in (
         'high_key_neutral_darken_enabled',
         'clipped_highlight_chroma_enabled',
         'rear_shadow_correction_enabled',
         'camera_metal_enabled',
+        'camera_ring_inner_spike_guard_enabled',
         'plateau_shadow_align_enabled',
         'lens_rim_continuity_enabled',
         'flash_lip_enabled',
         'rear_rim_spots_enabled',
         'warm_metal_mottle_filter_enabled',
+        'side_mottle_filter_enabled',
         'bright_chip_halo_guard_enabled',
     ):
         if bk in sec:
@@ -664,6 +686,8 @@ def build_json_schema() -> dict[str, Any]:
             'clipped_highlight_chroma_min_C': {'type': 'number', 'minimum': 15.0, 'maximum': 45.0, 'default': 24.0, 'description': 'Minimum unclipped body chroma required to activate ALG-01 v2 recovery.'},
             'rear_shadow_correction_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable V2 rear camera-plateau shadow correction pass.'},
             'camera_metal_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable V2 triple-camera metal surround and lens ring harmonization.'},
+            'camera_ring_inner_spike_guard_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable 65-deg smooth inner-rim contour snap guard preventing shadowed ring grooves from carving dark bites into lens rims.'},
+            'camera_ring_inner_spike_max_jump_px': {'type': 'number', 'minimum': 0.5, 'maximum': 6.0, 'default': 1.5, 'description': 'Outward inner-edge jump threshold (px) above the 65-deg smooth lens inner contour before re-picking the supported glass-to-metal gradient.'},
             'plateau_shadow_align_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable global reference-plane cast shadow alignment on triple-camera plateaus.'},
             'plateau_shadow_max_lift_L': {'type': 'number', 'minimum': 0.0, 'maximum': 34.0, 'default': 22.0, 'description': 'Maximum lightness lift (L*) applied by triple-camera plateau shadow alignment.'},
             'lens_rim_continuity_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable lens bezel outer-groove continuity review pass.'},
@@ -679,6 +703,12 @@ def build_json_schema() -> dict[str, Any]:
             },
             'rear_rim_spots_min_delta_L': {'type': 'number', 'minimum': 1.2, 'maximum': 6.0, 'default': 2.3, 'description': 'Minimum amplified dark-spot excess (L*) required to trigger rear_rim_spots equalization.'},
             'warm_metal_mottle_filter_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable medium-scale dark mottle & fine grain smoothing on warm saturated rear plateaus.'},
+            'side_mottle_filter_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable adaptive edge-preserving mottle and fine-grain damping on rough side frames (left/right) while preserving scratches, chips, antennas, and sapphire Camera Control.'},
+            'side_mottle_trigger_rms_L': {'type': 'number', 'minimum': 0.5, 'maximum': 6.0, 'default': 1.65, 'description': 'Minimum 90th-percentile longitudinal raw roughness (L*) required to activate side-frame mottle damping (smooth frames stay bit-for-bit untouched).'},
+            'side_mottle_fine_strength': {'type': 'number', 'minimum': 0.0, 'maximum': 1.0, 'default': 0.85, 'description': 'Damping strength (0..1) for fine sandpaper/grain lightness oscillations on triggered side frames.'},
+            'side_mottle_mid_strength': {'type': 'number', 'minimum': 0.0, 'maximum': 1.0, 'default': 0.75, 'description': 'Damping strength (0..1) for medium-scale blotches and R=255 gamut-limit craters on triggered side frames.'},
+            'side_mottle_chroma_strength': {'type': 'number', 'minimum': 0.0, 'maximum': 1.0, 'default': 0.72, 'description': 'Damping strength (0..1) for fine/medium chroma (a*/b*) speckling around local side-frame hue.'},
+            'side_mottle_edge_guard_L': {'type': 'number', 'minimum': 4.0, 'maximum': 25.0, 'default': 10.0, 'description': 'Minimum local L* contrast floor protecting real physical scratches, dents, and bright paint chips from side-frame mottle damping.'},
             'gamut_seed_quantile': {'type': 'number', 'minimum': 1.0, 'maximum': 40.0, 'default': 15.0, 'description': 'Robust local percentile for gamut-cap continuity propagation (suppresses grain/scuff dark halos).'},
             'gamut_seed_window': {'type': 'integer', 'minimum': 3, 'maximum': 19, 'default': 9, 'description': 'Odd square window size (px) for robust gamut-cap seed quantile filtering.'},
             'bright_chip_halo_guard_enabled': {'type': 'boolean', 'default': True, 'description': 'Exclude isolated high-contrast bright exposed-metal chips/scuffs (and bottom paper tail) from seeding gamut-continuity dark halos.'},

@@ -352,6 +352,18 @@
           "default": true,
           "description": "Enable V2 triple-camera metal surround and lens ring harmonization."
         },
+        "camera_ring_inner_spike_guard_enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable 65-deg smooth inner-rim contour snap guard preventing shadowed ring grooves from carving dark bites into lens rims."
+        },
+        "camera_ring_inner_spike_max_jump_px": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 6.0,
+          "default": 1.5,
+          "description": "Outward inner-edge jump threshold (px) above the 65-deg smooth lens inner contour before re-picking the supported glass-to-metal gradient."
+        },
         "plateau_shadow_align_enabled": {
           "type": "boolean",
           "default": true,
@@ -408,6 +420,46 @@
           "type": "boolean",
           "default": true,
           "description": "Enable medium-scale dark mottle & fine grain smoothing on warm saturated rear plateaus."
+        },
+        "side_mottle_filter_enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable adaptive edge-preserving mottle and fine-grain damping on rough side frames (left/right) while preserving scratches, chips, antennas, and sapphire Camera Control."
+        },
+        "side_mottle_trigger_rms_L": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 6.0,
+          "default": 1.65,
+          "description": "Minimum 90th-percentile longitudinal raw roughness (L*) required to activate side-frame mottle damping (smooth frames stay bit-for-bit untouched)."
+        },
+        "side_mottle_fine_strength": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "default": 0.85,
+          "description": "Damping strength (0..1) for fine sandpaper/grain lightness oscillations on triggered side frames."
+        },
+        "side_mottle_mid_strength": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "default": 0.75,
+          "description": "Damping strength (0..1) for medium-scale blotches and R=255 gamut-limit craters on triggered side frames."
+        },
+        "side_mottle_chroma_strength": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "default": 0.72,
+          "description": "Damping strength (0..1) for fine/medium chroma (a*/b*) speckling around local side-frame hue."
+        },
+        "side_mottle_edge_guard_L": {
+          "type": "number",
+          "minimum": 4.0,
+          "maximum": 25.0,
+          "default": 10.0,
+          "description": "Minimum local L* contrast floor protecting real physical scratches, dents, and bright paint chips from side-frame mottle damping."
         },
         "gamut_seed_quantile": {
           "type": "number",
@@ -694,6 +746,18 @@
                   "default": true,
                   "description": "Enable V2 triple-camera metal surround and lens ring harmonization."
                 },
+                "camera_ring_inner_spike_guard_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable 65-deg smooth inner-rim contour snap guard preventing shadowed ring grooves from carving dark bites into lens rims."
+                },
+                "camera_ring_inner_spike_max_jump_px": {
+                  "type": "number",
+                  "minimum": 0.5,
+                  "maximum": 6.0,
+                  "default": 1.5,
+                  "description": "Outward inner-edge jump threshold (px) above the 65-deg smooth lens inner contour before re-picking the supported glass-to-metal gradient."
+                },
                 "plateau_shadow_align_enabled": {
                   "type": "boolean",
                   "default": true,
@@ -750,6 +814,46 @@
                   "type": "boolean",
                   "default": true,
                   "description": "Enable medium-scale dark mottle & fine grain smoothing on warm saturated rear plateaus."
+                },
+                "side_mottle_filter_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable adaptive edge-preserving mottle and fine-grain damping on rough side frames (left/right) while preserving scratches, chips, antennas, and sapphire Camera Control."
+                },
+                "side_mottle_trigger_rms_L": {
+                  "type": "number",
+                  "minimum": 0.5,
+                  "maximum": 6.0,
+                  "default": 1.65,
+                  "description": "Minimum 90th-percentile longitudinal raw roughness (L*) required to activate side-frame mottle damping (smooth frames stay bit-for-bit untouched)."
+                },
+                "side_mottle_fine_strength": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.0,
+                  "default": 0.85,
+                  "description": "Damping strength (0..1) for fine sandpaper/grain lightness oscillations on triggered side frames."
+                },
+                "side_mottle_mid_strength": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.0,
+                  "default": 0.75,
+                  "description": "Damping strength (0..1) for medium-scale blotches and R=255 gamut-limit craters on triggered side frames."
+                },
+                "side_mottle_chroma_strength": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.0,
+                  "default": 0.72,
+                  "description": "Damping strength (0..1) for fine/medium chroma (a*/b*) speckling around local side-frame hue."
+                },
+                "side_mottle_edge_guard_L": {
+                  "type": "number",
+                  "minimum": 4.0,
+                  "maximum": 25.0,
+                  "default": 10.0,
+                  "description": "Minimum local L* contrast floor protecting real physical scratches, dents, and bright paint chips from side-frame mottle damping."
                 },
                 "gamut_seed_quantile": {
                   "type": "number",
@@ -1020,6 +1124,18 @@
                   "default": true,
                   "description": "Enable V2 triple-camera metal surround and lens ring harmonization."
                 },
+                "camera_ring_inner_spike_guard_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable 65-deg smooth inner-rim contour snap guard preventing shadowed ring grooves from carving dark bites into lens rims."
+                },
+                "camera_ring_inner_spike_max_jump_px": {
+                  "type": "number",
+                  "minimum": 0.5,
+                  "maximum": 6.0,
+                  "default": 1.5,
+                  "description": "Outward inner-edge jump threshold (px) above the 65-deg smooth lens inner contour before re-picking the supported glass-to-metal gradient."
+                },
                 "plateau_shadow_align_enabled": {
                   "type": "boolean",
                   "default": true,
@@ -1076,6 +1192,46 @@
                   "type": "boolean",
                   "default": true,
                   "description": "Enable medium-scale dark mottle & fine grain smoothing on warm saturated rear plateaus."
+                },
+                "side_mottle_filter_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable adaptive edge-preserving mottle and fine-grain damping on rough side frames (left/right) while preserving scratches, chips, antennas, and sapphire Camera Control."
+                },
+                "side_mottle_trigger_rms_L": {
+                  "type": "number",
+                  "minimum": 0.5,
+                  "maximum": 6.0,
+                  "default": 1.65,
+                  "description": "Minimum 90th-percentile longitudinal raw roughness (L*) required to activate side-frame mottle damping (smooth frames stay bit-for-bit untouched)."
+                },
+                "side_mottle_fine_strength": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.0,
+                  "default": 0.85,
+                  "description": "Damping strength (0..1) for fine sandpaper/grain lightness oscillations on triggered side frames."
+                },
+                "side_mottle_mid_strength": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.0,
+                  "default": 0.75,
+                  "description": "Damping strength (0..1) for medium-scale blotches and R=255 gamut-limit craters on triggered side frames."
+                },
+                "side_mottle_chroma_strength": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.0,
+                  "default": 0.72,
+                  "description": "Damping strength (0..1) for fine/medium chroma (a*/b*) speckling around local side-frame hue."
+                },
+                "side_mottle_edge_guard_L": {
+                  "type": "number",
+                  "minimum": 4.0,
+                  "maximum": 25.0,
+                  "default": 10.0,
+                  "description": "Minimum local L* contrast floor protecting real physical scratches, dents, and bright paint chips from side-frame mottle damping."
                 },
                 "gamut_seed_quantile": {
                   "type": "number",
@@ -1346,6 +1502,18 @@
                   "default": true,
                   "description": "Enable V2 triple-camera metal surround and lens ring harmonization."
                 },
+                "camera_ring_inner_spike_guard_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable 65-deg smooth inner-rim contour snap guard preventing shadowed ring grooves from carving dark bites into lens rims."
+                },
+                "camera_ring_inner_spike_max_jump_px": {
+                  "type": "number",
+                  "minimum": 0.5,
+                  "maximum": 6.0,
+                  "default": 1.5,
+                  "description": "Outward inner-edge jump threshold (px) above the 65-deg smooth lens inner contour before re-picking the supported glass-to-metal gradient."
+                },
                 "plateau_shadow_align_enabled": {
                   "type": "boolean",
                   "default": true,
@@ -1402,6 +1570,46 @@
                   "type": "boolean",
                   "default": true,
                   "description": "Enable medium-scale dark mottle & fine grain smoothing on warm saturated rear plateaus."
+                },
+                "side_mottle_filter_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable adaptive edge-preserving mottle and fine-grain damping on rough side frames (left/right) while preserving scratches, chips, antennas, and sapphire Camera Control."
+                },
+                "side_mottle_trigger_rms_L": {
+                  "type": "number",
+                  "minimum": 0.5,
+                  "maximum": 6.0,
+                  "default": 1.65,
+                  "description": "Minimum 90th-percentile longitudinal raw roughness (L*) required to activate side-frame mottle damping (smooth frames stay bit-for-bit untouched)."
+                },
+                "side_mottle_fine_strength": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.0,
+                  "default": 0.85,
+                  "description": "Damping strength (0..1) for fine sandpaper/grain lightness oscillations on triggered side frames."
+                },
+                "side_mottle_mid_strength": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.0,
+                  "default": 0.75,
+                  "description": "Damping strength (0..1) for medium-scale blotches and R=255 gamut-limit craters on triggered side frames."
+                },
+                "side_mottle_chroma_strength": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.0,
+                  "default": 0.72,
+                  "description": "Damping strength (0..1) for fine/medium chroma (a*/b*) speckling around local side-frame hue."
+                },
+                "side_mottle_edge_guard_L": {
+                  "type": "number",
+                  "minimum": 4.0,
+                  "maximum": 25.0,
+                  "default": 10.0,
+                  "description": "Minimum local L* contrast floor protecting real physical scratches, dents, and bright paint chips from side-frame mottle damping."
                 },
                 "gamut_seed_quantile": {
                   "type": "number",
@@ -1672,6 +1880,18 @@
                   "default": true,
                   "description": "Enable V2 triple-camera metal surround and lens ring harmonization."
                 },
+                "camera_ring_inner_spike_guard_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable 65-deg smooth inner-rim contour snap guard preventing shadowed ring grooves from carving dark bites into lens rims."
+                },
+                "camera_ring_inner_spike_max_jump_px": {
+                  "type": "number",
+                  "minimum": 0.5,
+                  "maximum": 6.0,
+                  "default": 1.5,
+                  "description": "Outward inner-edge jump threshold (px) above the 65-deg smooth lens inner contour before re-picking the supported glass-to-metal gradient."
+                },
                 "plateau_shadow_align_enabled": {
                   "type": "boolean",
                   "default": true,
@@ -1728,6 +1948,46 @@
                   "type": "boolean",
                   "default": true,
                   "description": "Enable medium-scale dark mottle & fine grain smoothing on warm saturated rear plateaus."
+                },
+                "side_mottle_filter_enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable adaptive edge-preserving mottle and fine-grain damping on rough side frames (left/right) while preserving scratches, chips, antennas, and sapphire Camera Control."
+                },
+                "side_mottle_trigger_rms_L": {
+                  "type": "number",
+                  "minimum": 0.5,
+                  "maximum": 6.0,
+                  "default": 1.65,
+                  "description": "Minimum 90th-percentile longitudinal raw roughness (L*) required to activate side-frame mottle damping (smooth frames stay bit-for-bit untouched)."
+                },
+                "side_mottle_fine_strength": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.0,
+                  "default": 0.85,
+                  "description": "Damping strength (0..1) for fine sandpaper/grain lightness oscillations on triggered side frames."
+                },
+                "side_mottle_mid_strength": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.0,
+                  "default": 0.75,
+                  "description": "Damping strength (0..1) for medium-scale blotches and R=255 gamut-limit craters on triggered side frames."
+                },
+                "side_mottle_chroma_strength": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.0,
+                  "default": 0.72,
+                  "description": "Damping strength (0..1) for fine/medium chroma (a*/b*) speckling around local side-frame hue."
+                },
+                "side_mottle_edge_guard_L": {
+                  "type": "number",
+                  "minimum": 4.0,
+                  "maximum": 25.0,
+                  "default": 10.0,
+                  "description": "Minimum local L* contrast floor protecting real physical scratches, dents, and bright paint chips from side-frame mottle damping."
                 },
                 "gamut_seed_quantile": {
                   "type": "number",

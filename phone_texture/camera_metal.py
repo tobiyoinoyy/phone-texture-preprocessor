@@ -161,15 +161,19 @@ def _edges(light, centre):
     # the inner rim when lighting lifts the ring. Snap narrow outward jumps back
     # onto the smooth 65-deg inner rim contour whenever a supported glass-to-metal
     # rising step exists there and keeps the ring within physical rim bounds.
-    lo = r + offsets[rising]
-    ref_lo = ndi.median_filter(lo, 65, mode="wrap")
-    for angle in np.flatnonzero((lo - ref_lo > 1.5) & (ref_lo >= r - 0.03 * r)):
-        target_off = ref_lo[angle] - r
-        cand = inner[(offsets[inner] >= target_off - 2.0) & (offsets[inner] <= target_off + 1.2)]
-        if cand.size:
-            best = int(cand[np.argmax(gradient[angle, cand])])
-            if gradient[angle, best] > 2.0 and (offsets[falling[angle]] - offsets[best]) < 0.25 * r:
-                rising[angle] = best
+    from .runtime_config import get_active_config
+    lcfg_edges = get_active_config()['lighting']
+    if bool(lcfg_edges['camera_ring_inner_spike_guard_enabled']):
+        lo = r + offsets[rising]
+        ref_lo = ndi.median_filter(lo, 65, mode="wrap")
+        max_jump = float(lcfg_edges['camera_ring_inner_spike_max_jump_px'])
+        for angle in np.flatnonzero((lo - ref_lo > max_jump) & (ref_lo >= r - 0.03 * r)):
+            target_off = ref_lo[angle] - r
+            cand = inner[(offsets[inner] >= target_off - 2.0) & (offsets[inner] <= target_off + 1.2)]
+            if cand.size:
+                best = int(cand[np.argmax(gradient[angle, cand])])
+                if gradient[angle, best] > 2.0 and (offsets[falling[angle]] - offsets[best]) < 0.25 * r:
+                    rising[angle] = best
     # An inner metallic chamfer can slightly out-gradient the outer metal-to-joint
     # step across a 10-25 deg arc, fooling the narrow 15-deg median filter and
     # letting `flat` invade the dark bezel groove. Snap any inward jump back onto
