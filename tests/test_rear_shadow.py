@@ -209,3 +209,38 @@ def test_pro_fallback_reviews_cast_shadow_with_or_without_saved_plateau(tmp_path
     assert np.median(result[..., 0][shade & ~paper]) > np.median(source[..., 0][shade & ~paper])
     np.testing.assert_array_equal(result[hardware | paper], source[hardware | paper])
     np.testing.assert_array_equal(result[..., 3], source[..., 3])
+
+
+def test_rear_shadow_runtime_config_knobs_scale_cap_and_offset():
+    from phone_texture import runtime_config as rc
+
+    a, m, truth, _ = scene(shadow=True, scale=1)
+    plan = rear_shadow.prepare(a, m, 'source', 'material')
+    assert plan['status'] == 'ready'
+    L = engine('aluminum').rgb_to_lab(a[..., :3])[..., 0]
+
+    base_field, _, _ = rear_shadow.correction(L, L, m, plan)
+    base_med = float(np.median(base_field[truth]))
+    assert base_med > 4.0
+
+    # Scaling rear_shadow_strength reduces main field smoothly
+    with rc.use_config({'lighting': {'rear_shadow_strength': 0.5, 'rear_shadow_joint_strength': 0.5}}):
+        half_field, _, _ = rear_shadow.correction(L, L, m, plan)
+    assert abs(float(np.median(half_field[truth])) - 0.5 * base_med) < 0.2
+
+    # Capping rear_shadow_max_lift_L strictly bounds field.max()
+    with rc.use_config({'lighting': {'rear_shadow_max_lift_L': 3.5}}):
+        cap_field, _, _ = rear_shadow.correction(L, L, m, plan)
+    assert float(cap_field.max()) <= 3.5 + 1e-6
+
+    # Negative lens_shadow_target_offset_L lowers lift relative to plateau target
+    with rc.use_config({'lighting': {'lens_shadow_target_offset_L': -2.0}}):
+        off_field, _, _ = rear_shadow.correction(L, L, m, plan)
+    assert float(np.median(off_field[truth])) < base_med - 0.5
+
+    # Zeroing both strengths yields an exact zero field without failing
+    with rc.use_config({'lighting': {'rear_shadow_strength': 0.0, 'rear_shadow_joint_strength': 0.0}}):
+        zero_field, zero_scope, _ = rear_shadow.correction(L, L, m, plan)
+    assert float(zero_field.max()) == 0.0
+    assert not zero_scope.any()
+

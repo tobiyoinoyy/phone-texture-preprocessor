@@ -347,6 +347,27 @@
           "default": true,
           "description": "Enable V2 rear camera-plateau shadow correction pass."
         },
+        "rear_shadow_strength": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "default": 1.0,
+          "description": "Global scale factor (0..1) on rear_shadow main lens cast-shadow lift field."
+        },
+        "rear_shadow_max_lift_L": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 35.0,
+          "default": 35.0,
+          "description": "Maximum lightness lift ceiling (L*) applied by rear_shadow lens shadow correction."
+        },
+        "rear_shadow_joint_strength": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "default": 1.0,
+          "description": "Scale factor (0..1) on rear_shadow narrow-joint p75 extra lift immediately outside each lens rim."
+        },
         "camera_metal_enabled": {
           "type": "boolean",
           "default": true,
@@ -364,6 +385,13 @@
           "default": 1.5,
           "description": "Outward inner-edge jump threshold (px) above the 65-deg smooth lens inner contour before re-picking the supported glass-to-metal gradient."
         },
+        "lens_exterior_strength": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "default": 1.0,
+          "description": "Scale factor (0..1) on camera_metal._align_exterior and lens_exterior.lift cast-shadow lift passes."
+        },
         "plateau_shadow_align_enabled": {
           "type": "boolean",
           "default": true,
@@ -375,6 +403,27 @@
           "maximum": 34.0,
           "default": 22.0,
           "description": "Maximum lightness lift (L*) applied by triple-camera plateau shadow alignment."
+        },
+        "lens_shadow_target_offset_L": {
+          "type": "number",
+          "minimum": -3.0,
+          "maximum": 1.5,
+          "default": 0.0,
+          "description": "Target reference-plane lightness offset (L*) for rear_shadow and plateau_shadow_align (negative values keep lens surrounds slightly gentler than plateau to prevent pale halos)."
+        },
+        "lens_halo_chroma_recovery": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "default": 0.0,
+          "description": "Post-lift low-frequency chroma (a*/b*) recovery weight (0..1) on chromatic lens surrounds lifted out of deep shadows (0 disables; preserves high-frequency scratches and neutral silver)."
+        },
+        "lens_halo_overshoot_pullback": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "default": 0.0,
+          "description": "Post-lift smooth overshoot pullback weight (0..1) when lifted lens surrounds exceed the surrounding stable plateau lightness (0 disables; protects real bright scuffs)."
         },
         "lens_rim_continuity_enabled": {
           "type": "boolean",
@@ -741,6 +790,27 @@
                   "default": true,
                   "description": "Enable V2 rear camera-plateau shadow correction pass."
                 },
+                "rear_shadow_strength": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.0,
+                  "default": 1.0,
+                  "description": "Global scale factor (0..1) on rear_shadow main lens cast-shadow lift field."
+                },
+                "rear_shadow_max_lift_L": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 35.0,
+                  "default": 35.0,
+                  "description": "Maximum lightness lift ceiling (L*) applied by rear_shadow lens shadow correction."
+                },
+                "rear_shadow_joint_strength": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.0,
+                  "default": 1.0,
+                  "description": "Scale factor (0..1) on rear_shadow narrow-joint p75 extra lift immediately outside each lens rim."
+                },
                 "camera_metal_enabled": {
                   "type": "boolean",
                   "default": true,
@@ -758,6 +828,13 @@
                   "default": 1.5,
                   "description": "Outward inner-edge jump threshold (px) above the 65-deg smooth lens inner contour before re-picking the supported glass-to-metal gradient."
                 },
+                "lens_exterior_strength": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.0,
+                  "default": 1.0,
+                  "description": "Scale factor (0..1) on camera_metal._align_exterior and lens_exterior.lift cast-shadow lift passes."
+                },
                 "plateau_shadow_align_enabled": {
                   "type": "boolean",
                   "default": true,
@@ -769,6 +846,27 @@
                   "maximum": 34.0,
                   "default": 22.0,
                   "description": "Maximum lightness lift (L*) applied by triple-camera plateau shadow alignment."
+                },
+                "lens_shadow_target_offset_L": {
+                  "type": "number",
+                  "minimum": -3.0,
+                  "maximum": 1.5,
+                  "default": 0.0,
+                  "description": "Target reference-plane lightness offset (L*) for rear_shadow and plateau_shadow_align (negative values keep lens surrounds slightly gentler than plateau to prevent pale halos)."
+                },
+                "lens_halo_chroma_recovery": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.0,
+                  "default": 0.0,
+                  "description": "Post-lift low-frequency chroma (a*/b*) recovery weight (0..1) on chromatic lens surrounds lifted out of deep shadows (0 disables; preserves high-frequency scratches and neutral silver)."
+                },
+                "lens_halo_overshoot_pullback": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.0,
+                  "default": 0.0,
+                  "description": "Post-lift smooth overshoot pullback weight (0..1) when lifted lens surrounds exceed the surrounding stable plateau lightness (0 disables; protects real bright scuffs)."
                 },
                 "lens_rim_continuity_enabled": {
                   "type": "boolean",
@@ -1119,6 +1217,27 @@
                   "default": true,
                   "description": "Enable V2 rear camera-plateau shadow correction pass."
                 },
+                "rear_shadow_strength": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.0,
+                  "default": 1.0,
+                  "description": "Global scale factor (0..1) on rear_shadow main lens cast-shadow lift field."
+                },
+                "rear_shadow_max_lift_L": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 35.0,
+                  "default": 35.0,
+                  "description": "Maximum lightness lift ceiling (L*) applied by rear_shadow lens shadow correction."
+                },
+                "rear_shadow_joint_strength": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.0,
+                  "default": 1.0,
+                  "description": "Scale factor (0..1) on rear_shadow narrow-joint p75 extra lift immediately outside each lens rim."
+                },
                 "camera_metal_enabled": {
                   "type": "boolean",
                   "default": true,
@@ -1136,6 +1255,13 @@
                   "default": 1.5,
                   "description": "Outward inner-edge jump threshold (px) above the 65-deg smooth lens inner contour before re-picking the supported glass-to-metal gradient."
                 },
+                "lens_exterior_strength": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.0,
+                  "default": 1.0,
+                  "description": "Scale factor (0..1) on camera_metal._align_exterior and lens_exterior.lift cast-shadow lift passes."
+                },
                 "plateau_shadow_align_enabled": {
                   "type": "boolean",
                   "default": true,
@@ -1147,6 +1273,27 @@
                   "maximum": 34.0,
                   "default": 22.0,
                   "description": "Maximum lightness lift (L*) applied by triple-camera plateau shadow alignment."
+                },
+                "lens_shadow_target_offset_L": {
+                  "type": "number",
+                  "minimum": -3.0,
+                  "maximum": 1.5,
+                  "default": 0.0,
+                  "description": "Target reference-plane lightness offset (L*) for rear_shadow and plateau_shadow_align (negative values keep lens surrounds slightly gentler than plateau to prevent pale halos)."
+                },
+                "lens_halo_chroma_recovery": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.0,
+                  "default": 0.0,
+                  "description": "Post-lift low-frequency chroma (a*/b*) recovery weight (0..1) on chromatic lens surrounds lifted out of deep shadows (0 disables; preserves high-frequency scratches and neutral silver)."
+                },
+                "lens_halo_overshoot_pullback": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.0,
+                  "default": 0.0,
+                  "description": "Post-lift smooth overshoot pullback weight (0..1) when lifted lens surrounds exceed the surrounding stable plateau lightness (0 disables; protects real bright scuffs)."
                 },
                 "lens_rim_continuity_enabled": {
                   "type": "boolean",
@@ -1497,6 +1644,27 @@
                   "default": true,
                   "description": "Enable V2 rear camera-plateau shadow correction pass."
                 },
+                "rear_shadow_strength": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.0,
+                  "default": 1.0,
+                  "description": "Global scale factor (0..1) on rear_shadow main lens cast-shadow lift field."
+                },
+                "rear_shadow_max_lift_L": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 35.0,
+                  "default": 35.0,
+                  "description": "Maximum lightness lift ceiling (L*) applied by rear_shadow lens shadow correction."
+                },
+                "rear_shadow_joint_strength": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.0,
+                  "default": 1.0,
+                  "description": "Scale factor (0..1) on rear_shadow narrow-joint p75 extra lift immediately outside each lens rim."
+                },
                 "camera_metal_enabled": {
                   "type": "boolean",
                   "default": true,
@@ -1514,6 +1682,13 @@
                   "default": 1.5,
                   "description": "Outward inner-edge jump threshold (px) above the 65-deg smooth lens inner contour before re-picking the supported glass-to-metal gradient."
                 },
+                "lens_exterior_strength": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.0,
+                  "default": 1.0,
+                  "description": "Scale factor (0..1) on camera_metal._align_exterior and lens_exterior.lift cast-shadow lift passes."
+                },
                 "plateau_shadow_align_enabled": {
                   "type": "boolean",
                   "default": true,
@@ -1525,6 +1700,27 @@
                   "maximum": 34.0,
                   "default": 22.0,
                   "description": "Maximum lightness lift (L*) applied by triple-camera plateau shadow alignment."
+                },
+                "lens_shadow_target_offset_L": {
+                  "type": "number",
+                  "minimum": -3.0,
+                  "maximum": 1.5,
+                  "default": 0.0,
+                  "description": "Target reference-plane lightness offset (L*) for rear_shadow and plateau_shadow_align (negative values keep lens surrounds slightly gentler than plateau to prevent pale halos)."
+                },
+                "lens_halo_chroma_recovery": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.0,
+                  "default": 0.0,
+                  "description": "Post-lift low-frequency chroma (a*/b*) recovery weight (0..1) on chromatic lens surrounds lifted out of deep shadows (0 disables; preserves high-frequency scratches and neutral silver)."
+                },
+                "lens_halo_overshoot_pullback": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.0,
+                  "default": 0.0,
+                  "description": "Post-lift smooth overshoot pullback weight (0..1) when lifted lens surrounds exceed the surrounding stable plateau lightness (0 disables; protects real bright scuffs)."
                 },
                 "lens_rim_continuity_enabled": {
                   "type": "boolean",
@@ -1875,6 +2071,27 @@
                   "default": true,
                   "description": "Enable V2 rear camera-plateau shadow correction pass."
                 },
+                "rear_shadow_strength": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.0,
+                  "default": 1.0,
+                  "description": "Global scale factor (0..1) on rear_shadow main lens cast-shadow lift field."
+                },
+                "rear_shadow_max_lift_L": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 35.0,
+                  "default": 35.0,
+                  "description": "Maximum lightness lift ceiling (L*) applied by rear_shadow lens shadow correction."
+                },
+                "rear_shadow_joint_strength": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.0,
+                  "default": 1.0,
+                  "description": "Scale factor (0..1) on rear_shadow narrow-joint p75 extra lift immediately outside each lens rim."
+                },
                 "camera_metal_enabled": {
                   "type": "boolean",
                   "default": true,
@@ -1892,6 +2109,13 @@
                   "default": 1.5,
                   "description": "Outward inner-edge jump threshold (px) above the 65-deg smooth lens inner contour before re-picking the supported glass-to-metal gradient."
                 },
+                "lens_exterior_strength": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.0,
+                  "default": 1.0,
+                  "description": "Scale factor (0..1) on camera_metal._align_exterior and lens_exterior.lift cast-shadow lift passes."
+                },
                 "plateau_shadow_align_enabled": {
                   "type": "boolean",
                   "default": true,
@@ -1903,6 +2127,27 @@
                   "maximum": 34.0,
                   "default": 22.0,
                   "description": "Maximum lightness lift (L*) applied by triple-camera plateau shadow alignment."
+                },
+                "lens_shadow_target_offset_L": {
+                  "type": "number",
+                  "minimum": -3.0,
+                  "maximum": 1.5,
+                  "default": 0.0,
+                  "description": "Target reference-plane lightness offset (L*) for rear_shadow and plateau_shadow_align (negative values keep lens surrounds slightly gentler than plateau to prevent pale halos)."
+                },
+                "lens_halo_chroma_recovery": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.0,
+                  "default": 0.0,
+                  "description": "Post-lift low-frequency chroma (a*/b*) recovery weight (0..1) on chromatic lens surrounds lifted out of deep shadows (0 disables; preserves high-frequency scratches and neutral silver)."
+                },
+                "lens_halo_overshoot_pullback": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.0,
+                  "default": 0.0,
+                  "description": "Post-lift smooth overshoot pullback weight (0..1) when lifted lens surrounds exceed the surrounding stable plateau lightness (0 disables; protects real bright scuffs)."
                 },
                 "lens_rim_continuity_enabled": {
                   "type": "boolean",

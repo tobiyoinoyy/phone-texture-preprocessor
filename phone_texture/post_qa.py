@@ -439,23 +439,51 @@ def _measure_back_health(rgba: np.ndarray, model: str | None) -> dict[str, Any]:
     L_bot_rim = band_L(0.955, 0.992, [(0.15, 0.32), (0.68, 0.85)])
     rim_shadow_drop = (L_side_rim - L_bot_rim) if (L_side_rim is not None and L_bot_rim is not None) else 0.0
 
-    # Pro / ProMax triple lens glass core check (using official model UV coordinates)
+    # Pro / ProMax triple lens glass core check + read-only lens-halo telemetry
     lens_core_Ls: list[float] = []
+    lens_halo: dict[str, Any] | None = None
     if model in back_lens.STANDARD:
         std = back_lens.STANDARD[model]
         ref_w = 1000.0 if model == 'iphone17pro' else 1080.0
         scale = w / ref_w
         yy, xx = np.ogrid[:h, :w]
+        min_norm = np.full((h, w), np.inf, dtype=np.float32)
         for (fx, fy), rg in zip(std['lenses'], std['glass_radii']):
             cx, cy, r = fx * w, fy * h, rg * scale
-            core = ((xx - cx) ** 2 + (yy - cy) ** 2 <= (0.40 * r) ** 2) & opaque
+            dist = np.hypot(xx - cx, yy - cy)
+            core = (dist <= 0.40 * r) & opaque
             if int(core.sum()) >= 25:
                 lens_core_Ls.append(round(float(np.median(L[core])), 2))
+            if r > 1.0:
+                min_norm = np.minimum(min_norm, (dist / r).astype(np.float32))
+        # Read-only diagnostic: compare lens surround (1.20r..1.34r) vs open plateau (1.50r..1.95r).
+        y0_p, y1_p = int(0.045 * h), int(0.245 * h)
+        x0_p, x1_p = int(0.08 * w), int(0.72 * w)
+        if y1_p > y0_p + 10 and x1_p > x0_p + 10:
+            sub_op = opaque[y0_p:y1_p, x0_p:x1_p]
+            sub_L = L[y0_p:y1_p, x0_p:x1_p]
+            sub_mn = min_norm[y0_p:y1_p, x0_p:x1_p]
+            plat = sub_op & (sub_L > 15.0)
+            near_m = plat & (sub_mn >= 1.20) & (sub_mn <= 1.34)
+            bg_m = plat & (sub_mn >= 1.50) & (sub_mn <= 1.95)
+            if int(near_m.sum()) >= 50 and int(bg_m.sum()) >= 50:
+                sub_lab = lab[y0_p:y1_p, x0_p:x1_p]
+                sub_C = np.hypot(sub_lab[..., 1], sub_lab[..., 2])
+                bg_L = float(np.median(sub_L[bg_m]))
+                bg_C = float(np.median(sub_C[bg_m]))
+                dL_near = sub_L[near_m] - bg_L
+                lens_halo = {
+                    'bg_L': round(bg_L, 2),
+                    'bg_C': round(bg_C, 2),
+                    'dL_p50': round(float(np.median(dL_near)), 2),
+                    'dL_p90': round(float(np.percentile(dL_near, 90)), 2),
+                    'dC_p50': round(float(np.median(sub_C[near_m]) - bg_C), 2),
+                }
 
     lens_max_L = max(lens_core_Ls) if len(lens_core_Ls) == 3 else 0.0
     lens_L_spread = (max(lens_core_Ls) - min(lens_core_Ls)) if len(lens_core_Ls) == 3 else 0.0
 
-    return {
+    out_bh: dict[str, Any] = {
         'empty': False,
         'L_mid': round(L_mid or 0.0, 2),
         'bot_shadow_drop': round(bot_shadow_drop, 2),
@@ -464,6 +492,9 @@ def _measure_back_health(rgba: np.ndarray, model: str | None) -> dict[str, Any]:
         'lens_max_L': round(lens_max_L, 2),
         'lens_L_spread': round(lens_L_spread, 2),
     }
+    if lens_halo is not None:
+        out_bh['lens_halo'] = lens_halo
+    return out_bh
 
 
 def _measure_right_ccb(rgba: np.ndarray) -> dict[str, Any]:

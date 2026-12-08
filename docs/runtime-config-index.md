@@ -3,7 +3,7 @@
 > 对应版本：**六面工坊 0.2.10 / 引擎 1.6.10**
 > 规范来源：[phone_texture/runtime_config.py](../phone_texture/runtime_config.py) · 机器校验文件：[phone_texture/config_schema.json](../phone_texture/config_schema.json)
 >
-> `config_schema.json` 是面向表单校验与 IDE 自动补全的 JSON Schema Draft 2020-12 文件（含 `color_overrides` 展开定义）；本文档是面向研发与运维的**人类可读全量索引**，涵盖全部 **8 个配置段、131 项严格校验参数 + 4 色系分层覆写**。
+> `config_schema.json` 是面向表单校验与 IDE 自动补全的 JSON Schema Draft 2020-12 文件（含 `color_overrides` 展开定义）；本文档是面向研发与运维的**人类可读全量索引**，涵盖全部 **8 个配置段、138 项严格校验参数 + 4 色系分层覆写**。
 
 ---
 
@@ -15,7 +15,7 @@
 # 导出完整 JSON Schema（供前端表单/后端校验器自动拉取）
 phone-texture config-schema
 
-# 导出全部 131 项参数的默认配置 JSON
+# 导出全部 138 项参数的默认配置 JSON
 phone-texture config-schema --defaults
 
 # 启动前离线校验配置文件（未知键/类型错误/越界均返回退出码 2）
@@ -35,7 +35,7 @@ phone-texture qa ./output_skus --model iphone17promax --config ./backend-config.
 | `schema` | 1（固定） | 协议版本号，固定为 `"phone-texture-config/v1"` | — |
 | [`pipeline`](#一pipeline流程门禁降级与并发13-项) | 13 | 槽位核验、失败降级、调光挡位、保护策略、Post-QA 开关与并发 | 否 |
 | [`geometry`](#二geometry抠图透视支架镜头对齐与去泛白18-项) | 18 | BiRefNet 分辨率、透视纠偏、支架/贴纸边界、镜头偏移上限、底背贴纸接缝对齐、底面弹性、边缘去泛白 | 否 |
-| [`lighting`](#三lighting光照提亮银橙专项暗晕防护与四边暗斑33-项) | 33 | 全局/按面调光系数、死区、高调银色、橙机色保、镜头内圈防黑点与阴影、侧框粗糙纹理抑制、露白暗晕防护、四边暗斑 | **是** |
+| [`lighting`](#三lighting光照提亮银橙专项暗晕防护与四边暗斑40-项) | 40 | 全局/按面调光系数、死区、高调银色、橙机色保、镜头内圈防黑点与周圈防发白调优、侧框粗糙纹理抑制、露白暗晕防护、四边暗斑 | **是** |
 | [`structure`](#四structure侧框结构对齐1-项) | 1 | 侧框中段按键/卡槽刚性平移开关 | 否 |
 | [`seams`](#五seams四角-uv-接缝校色与端帽精细化10-项) | 10 | 四角 UV 接缝容差、带宽/平滑核、局部接缝兜底、端帽色偏与反光压制 | **是** |
 | [`iphone17`](#六iphone17标准版玻璃背板专属调优3-项) | 3 | 标准版双摄配准容差、中段锚点分位与端帽去暗影力度 | **是** |
@@ -89,7 +89,7 @@ phone-texture qa ./output_skus --model iphone17promax --config ./backend-config.
 
 ---
 
-## 三、`lighting`（光照提亮、银橙专项、暗晕防护与四边暗斑，33 项）
+## 三、`lighting`（光照提亮、银橙专项、暗晕防护与四边暗斑，40 项）
 
 | 参数名 | 类型 | 默认值 | 允许范围 | 作用说明 |
 | :--- | :--- | :---: | :--- | :--- |
@@ -104,11 +104,18 @@ phone-texture qa ./output_skus --model iphone17promax --config ./backend-config.
 | `clipped_highlight_chroma_enabled` | `bool` | `true` | `bool` | 橙/彩色边框 R 通道饱和高光压暗发绿修复开关（ALG-01 v2） |
 | `clipped_highlight_chroma_min_C` | `number` | `24.0` | `15.0 ~ 45.0` | 触发 ALG-01 v2 的未截断机身最低彩度 |
 | `rear_shadow_correction_enabled` | `bool` | `true` | `bool` | V2 背面镜头凸台阴影补偿主开关 |
+| `rear_shadow_strength` | `number` | `1.0` | `0.0 ~ 1.0` | `rear_shadow` 镜头主阴影提亮场缩放系数（调低如 `0.65~0.85` 可减轻镜头周圈过提） |
+| `rear_shadow_max_lift_L` | `number` | `35.0` | `0.0 ~ 35.0` | `rear_shadow` 镜头阴影单像素最大提亮天花板（`L*`；深蓝机适当下调可防深影发灰） |
+| `rear_shadow_joint_strength` | `number` | `1.0` | `0.0 ~ 1.0` | 贴镜圈窄缝（`0~12px`）按 `p75` 额外提亮的权重系数（`0` 关闭窄缝额外提亮） |
 | `camera_metal_enabled` | `bool` | `true` | `bool` | V2 三摄金属环与凸台金属匀光主开关 |
 | `camera_ring_inner_spike_guard_enabled` | `bool` | `true` | `bool` | 镜头金属环 65° 内圈中值回弹保护开关（防暗蓝阴影凹槽外跳导致内缘出现黑块） |
 | `camera_ring_inner_spike_max_jump_px` | `number` | `1.5` | `0.5 ~ 6.0` | 镜头内边界相对 65° 平滑内圈的外跳回弹触发阈值（px） |
+| `lens_exterior_strength` | `number` | `1.0` | `0.0 ~ 1.0` | `camera_metal._align_exterior` 与 `lens_exterior.lift` 镜头外圈二次提亮强度系数 |
 | `plateau_shadow_align_enabled` | `bool` | `true` | `bool` | 三摄凸台全局参考平面投影对齐开关 |
 | `plateau_shadow_max_lift_L` | `number` | `22.0` | `0.0 ~ 34.0` | 凸台投影对齐最大明度提亮天花板（`L*`；`0` 等价关闭） |
+| `lens_shadow_target_offset_L` | `number` | `0.0` | `-3.0 ~ +1.5` | `rear_shadow` 与 `plateau_shadow_align` 参考平面目标明度偏置（`L*`；负值可让镜头周圈略柔和、防止反超背板） |
+| `lens_halo_chroma_recovery` | `number` | `0.0` | `0.0 ~ 1.0` | 镜头周圈除影后低频彩度（`a*/b*`）补回强度（`0` 关闭；仅对彩色深影提亮区补饱和，保护高频划痕与中性银色） |
+| `lens_halo_overshoot_pullback` | `number` | `0.0` | `0.0 ~ 1.0` | 镜头周圈提亮过冲柔和回压强度（`0` 关闭；仅回调高于稳定凸台且确实被提亮过的区域，不压暗原图真实亮磕碰） |
 | `lens_rim_continuity_enabled` | `bool` | `true` | `bool` | 镜头外圈沟槽连续性检查与补光开关 |
 | `flash_lip_enabled` | `bool` | `true` | `bool` | 三摄闪光灯金属环暗唇提亮开关 |
 | `rear_rim_spots_enabled` | `bool` | `true` | `bool` | 背面铝框局部残余暗斑均衡开关 |

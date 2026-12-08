@@ -241,3 +241,97 @@ def test_edges_snaps_shadowed_inner_ring_outward_spike_back_to_inner_rim():
     with rc.use_config({'lighting': {'camera_ring_inner_spike_guard_enabled': False}}):
         lo_off, _, _ = camera_metal._edges(light, [cx, cy, r])
     assert float(lo_off[arc_deg].max()) > 99.0
+
+
+def test_lens_halo_harmonize_chroma_recovery_pullback_and_metrics():
+    from phone_texture import lens_exterior, post_qa, runtime_config as rc
+
+    h, w = 260, 340
+    yy, xx = np.indices((h, w))
+    cx, cy, r = 110.0, 130.0, 42.0
+    dist = np.hypot(xx - cx, yy - cy) - r
+    flat = (dist > 1.5) & (yy > 6) & (yy < h - 6) & (xx > 6) & (xx < w - 6)
+    geometry = [((cx, cy, r), dist, None, None)]
+    scale = 0.5
+
+    # Simulate a dark-blue anodized plateau (L=45, a=2, b=-22, C~22.1)
+    raw = np.zeros((h, w, 3), dtype=float)
+    raw[..., 0] = 30.0
+    raw[..., 1] = 2.0
+    raw[..., 2] = -22.0
+    # Shadow annulus around lens in raw: darker (-12 L*) and chroma-starved (b=-12 -> C~12)
+    halo = flat & (dist >= 2.0) & (dist <= 10.0)
+    raw[halo, 0] = 18.0
+    raw[halo, 2] = -12.0
+    # Real high-contrast bright scratch inside the halo: must be protected!
+    scratch = flat & (yy >= 127) & (yy <= 133) & (xx >= 155) & (xx <= 160)
+    raw[scratch, 0] = 48.0
+    raw[scratch, 2] = -2.0
+
+    # Post-lift lab: plateau lifted +15 L* to 45, halo over-lifted +31 L* to 49 (+4 L* overshoot!)
+    # while keeping chroma starved at b=-12 (pale whitish ring!)
+    lit = raw.copy()
+    lit[..., 0] = 45.0
+    lit[halo, 0] = 49.0
+    lit[halo, 2] = -12.0
+    lit[scratch, 0] = 63.0  # normal +15 L* lift on real bright scratch (no excess lift)
+    lit[scratch, 2] = -2.0
+
+    # 1. Default config (both 0.0) is a bit-exact no-op
+    lit_default = lit.copy()
+    rep0 = camera_metal._harmonize_lens_halo(raw, lit_default, flat, geometry, None, scale)
+    assert rep0['status'] == 'disabled_by_config'
+    assert np.array_equal(lit_default, lit)
+
+    # 2. Read-only metrics accurately capture both overshoot (+4 L*) and chroma collapse (-10 C*)
+    metrics = camera_metal._measure_lens_halo_metrics(lit, flat, geometry, None, scale)
+    assert metrics['status'] == 'measured'
+    assert metrics['near_dL_p50'] > 2.5
+    assert metrics['near_dC_p50'] < -6.0
+
+    # 3. Enabling chroma_recovery alone restores blue chroma without altering L* or scratch
+    lit_c = lit.copy()
+    with rc.use_config({'lighting': {'lens_halo_chroma_recovery': 0.85}}):
+        rep_c = camera_metal._harmonize_lens_halo(raw, lit_c, flat, geometry, None, scale)
+    assert rep_c['status'] == 'applied'
+    assert rep_c['chroma_pixels'] > 0 and rep_c['pullback_pixels'] == 0
+    assert np.array_equal(lit_c[..., 0], lit[..., 0])
+    # Halo blue chroma (-b) recovered significantly toward -22
+    clean_halo = halo & ~scratch
+    assert float(np.median(lit_c[clean_halo, 2])) < -16.0
+    # High-contrast scratch chroma stayed preserved
+    assert abs(float(np.median(lit_c[scratch, 2])) - (-2.0)) < 1.0
+
+    # 4. Enabling overshoot_pullback pulls over-lifted halo back toward plateau without darkening scratch or dropping below raw
+    lit_p = lit.copy()
+    with rc.use_config({'lighting': {'lens_halo_overshoot_pullback': 0.85}}):
+        rep_p = camera_metal._harmonize_lens_halo(raw, lit_p, flat, geometry, None, scale)
+    assert rep_p['status'] == 'applied'
+    assert rep_p['pullback_pixels'] > 0 and rep_p['chroma_pixels'] == 0
+    assert float(np.median(lit_p[clean_halo, 0])) < 47.0
+    assert float(np.min(lit_p[clean_halo, 0] - raw[clean_halo, 0])) >= 0.0
+    assert abs(float(np.median(lit_p[scratch, 0])) - 63.0) < 0.2
+
+    # 5. Neutral silver plateau (C < 8) is skipped by chroma_recovery
+    raw_sil = raw.copy()
+    raw_sil[..., 0] = 80.0
+    raw_sil[..., 1] = 0.5
+    raw_sil[..., 2] = -1.0
+    raw_sil[halo, 0] = 65.0
+    lit_sil = raw_sil.copy()
+    lit_sil[..., 0] = 90.0
+    with rc.use_config({'lighting': {'lens_halo_chroma_recovery': 1.0}}):
+        rep_sil = camera_metal._harmonize_lens_halo(raw_sil, lit_sil, flat, geometry, None, scale)
+    assert rep_sil['chroma_pixels'] == 0
+
+    # 6. lens_exterior_strength=0.0 disables _align_exterior and lens_exterior.lift
+    assert camera_metal._align_exterior(lit.copy(), flat, (cx, cy, r), dist, np.zeros((h, w)), np.ones((h, w)), strength=0.0) == 0
+    rep_ext0 = lens_exterior.lift(raw, lit.copy(), flat, {'centre': [cx, cy, r], 'outer': [r]*360, 'supported': [True]*360}, np.full(360, r), np.ones(360, bool), strength=0.0)
+    assert rep_ext0['status'] == 'disabled_by_config'
+
+    # 7. post_qa._measure_back_health emits read-only lens_halo telemetry on triple-camera Pro back
+    back_rgba = np.full((1040, 500, 4), [65, 82, 118, 255], dtype=np.uint8)
+    bh = post_qa._measure_back_health(back_rgba, 'iphone17pro')
+    assert 'lens_halo' in bh
+    assert set(bh['lens_halo'].keys()) == {'bg_L', 'bg_C', 'dL_p50', 'dL_p90', 'dC_p50'}
+

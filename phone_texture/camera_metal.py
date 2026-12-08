@@ -276,8 +276,10 @@ def _flash(source, shape):
     return np.median(group, axis=0) if len(group) >= 3 else None
 
 
-def _align_exterior(lab, flat, centre, distance, angle, trust):
+def _align_exterior(lab, flat, centre, distance, angle, trust, *, strength=1.0):
     """Compare each direction to stable metal beyond its shade, on the same surface."""
+    if strength <= 0.0:
+        return 0
     r = centre[2]
     reference = flat & (distance > 0.22 * r) & (distance < 0.36 * r)
     local = flat & (distance > 0.028 * r) & (distance < 0.24 * r) & (trust > 0)
@@ -309,19 +311,21 @@ def _align_exterior(lab, flat, centre, distance, angle, trust):
         * ease((0.24 - d) / 0.10)
     )
     blend *= ease((residual[:, 0] - 0.9) / 3.0)
+    if strength != 1.0:
+        blend = blend * float(strength)
     shift = np.clip(residual, [-0.0, -7.0, -10.0], [14.0, 7.0, 10.0])
     lab[local] += blend[:, None] * shift
     return int(np.count_nonzero(blend > 0.03))
 
 
-def _cast_shadows(raw, lab, flat, geometry, lenses, lit_edges):
+def _cast_shadows(raw, lab, flat, geometry, lenses, lit_edges, *, strength=1.0):
     from .lens_exterior import lift as lift_cast_shadow
 
     margin_reference = flat.copy()
     for centre, distance, _, _ in geometry:
         margin_reference &= distance > 0.20 * centre[2]
     return [
-        lift_cast_shadow(raw, lab, flat, lens, hi, ok, margin_reference)
+        lift_cast_shadow(raw, lab, flat, lens, hi, ok, margin_reference, strength=strength)
         for lens, (hi, ok) in zip(lenses, lit_edges)
     ]
 
@@ -372,6 +376,12 @@ def _align_plateau_shadows(raw, lab, flat, geometry, flash_dist, scale):
     coef_s, *_ = np.linalg.lstsq(A, q_src[inlier], rcond=None)
     ref_src_l = coef_s[0] + coef_s[1] * gx + coef_s[2] * gy
 
+    from .runtime_config import get_active_config
+    lcfg = get_active_config()['lighting']
+    target_offset_l = float(lcfg['lens_shadow_target_offset_L'])
+    if target_offset_l != 0.0:
+        ref_lit[..., 0] = ref_lit[..., 0] + target_offset_l
+
     sigma = max(1.5, 3.5 * scale)
     f_w = ndi.gaussian_filter(flat.astype(float), sigma)
     denom = np.maximum(f_w, 1e-6)
@@ -391,8 +401,7 @@ def _align_plateau_shadows(raw, lab, flat, geometry, flash_dist, scale):
     active = strength > 0.01
     if not active.any():
         return dict(status="clear", pixels=0)
-    from .runtime_config import get_active_config
-    max_lift_l = float(get_active_config()['lighting']['plateau_shadow_max_lift_L'])
+    max_lift_l = float(lcfg['plateau_shadow_max_lift_L'])
     if max_lift_l <= 0.0:
         return dict(status="disabled_by_config", pixels=0)
     shift = np.clip(ref_lit[active] - lit_sm[active], [0.0, -6.0, -10.0], [max_lift_l, 6.0, 10.0])
@@ -405,6 +414,160 @@ def _align_plateau_shadows(raw, lab, flat, geometry, flash_dist, scale):
         status="applied" if changed else "no_supported_change",
         pixels=changed,
         max_added_L=float(delta[:, 0].max()) if changed else 0.0,
+    )
+
+
+def _harmonize_lens_halo(raw, lab, flat, geometry, flash_dist, scale):
+    """Optional post-lift chroma recovery and overshoot pullback around triple-camera lenses.
+
+    Disabled by default (both weights 0.0 -> bit-exact no-op). Operates strictly
+    on ``flat`` outside measured lens outer rims, preserving anodized grain,
+    high-contrast physical scratches/chips, and never darkening below source L*.
+    """
+    from .runtime_config import get_active_config
+    lcfg = get_active_config()['lighting']
+    chroma_rec = float(lcfg['lens_halo_chroma_recovery'])
+    pullback = float(lcfg['lens_halo_overshoot_pullback'])
+    target_offset_l = float(lcfg['lens_shadow_target_offset_L'])
+    if chroma_rec <= 0.0 and pullback <= 0.0:
+        return dict(status="disabled_by_config", chroma_pixels=0, pullback_pixels=0)
+    if not flat.any() or not geometry:
+        return dict(status="not_applicable", chroma_pixels=0, pullback_pixels=0)
+
+    h, w = flat.shape
+    ring_dist = np.full((h, w), np.inf, dtype=float)
+    for _, dist, _, _ in geometry:
+        ring_dist = np.minimum(ring_dist, dist)
+    quiet = flat & (ring_dist > 38.0 * scale)
+    if flash_dist is not None:
+        quiet &= flash_dist > 35.0 * scale
+    if int(quiet.sum()) < max(800, int(1000 * scale * scale)):
+        return dict(status="insufficient_quiet_plateau", chroma_pixels=0, pullback_pixels=0)
+
+    q_lit = lab[quiet]
+    q_src = raw[quiet, 0]
+    lo_l, hi_l = np.percentile(q_lit[:, 0], [20, 80])
+    inlier = (q_lit[:, 0] >= lo_l) & (q_lit[:, 0] <= hi_l)
+    if int(inlier.sum()) < 400:
+        return dict(status="insufficient_inliers", chroma_pixels=0, pullback_pixels=0)
+
+    qy, qx = np.nonzero(quiet)
+    A = np.column_stack([
+        np.ones(int(inlier.sum())),
+        (qx[inlier] - w / 2.0) / max(w, 1),
+        (qy[inlier] - h / 2.0) / max(h, 1),
+    ])
+    if np.linalg.matrix_rank(A) < 3:
+        return dict(status="rank_deficient_reference", chroma_pixels=0, pullback_pixels=0)
+
+    yy, xx = np.ogrid[:h, :w]
+    gx = (xx - w / 2.0) / max(w, 1)
+    gy = (yy - h / 2.0) / max(h, 1)
+    ref_lit = np.zeros((h, w, 3), dtype=float)
+    for c in range(3):
+        coef, *_ = np.linalg.lstsq(A, q_lit[inlier, c], rcond=None)
+        if c == 0 and float(np.median(np.abs(q_lit[inlier, 0] - A @ coef))) > 3.5:
+            return dict(status="inconsistent_plateau_reference", chroma_pixels=0, pullback_pixels=0)
+        ref_lit[..., c] = coef[0] + coef[1] * gx + coef[2] * gy
+    coef_s, *_ = np.linalg.lstsq(A, q_src[inlier], rcond=None)
+    ref_src_l = coef_s[0] + coef_s[1] * gx + coef_s[2] * gy
+
+    sigma = max(1.5, 3.0 * scale)
+    f_w = ndi.gaussian_filter(flat.astype(float), sigma)
+    denom = np.maximum(f_w, 1e-6)
+    lit_sm = np.stack([ndi.gaussian_filter(lab[..., c] * flat, sigma) / denom for c in range(3)], axis=-1)
+    src_sm_l = ndi.gaussian_filter(raw[..., 0] * flat, sigma) / denom
+
+    radial = (
+        ease((ring_dist - 1.5 * scale) / (2.0 * scale))
+        * ease((30.0 * scale - ring_dist) / (10.0 * scale))
+        * ease((f_w - 0.35) / 0.45)
+        * flat
+    )
+    not_defect = ease((9.0 - np.abs(raw[..., 0] - src_sm_l)) / 4.0)
+    lift_excess = (lab[..., 0] - raw[..., 0]) - (ref_lit[..., 0] - ref_src_l)
+
+    chroma_pixels = 0
+    max_chroma_delta = 0.0
+    if chroma_rec > 0.0:
+        ref_c = np.hypot(ref_lit[..., 1], ref_lit[..., 2])
+        cur_c = np.hypot(lit_sm[..., 1], lit_sm[..., 2])
+        c_def = ref_c - cur_c
+        shadow_gate = np.maximum(
+            ease((ref_src_l - src_sm_l - 1.2) / 3.5),
+            ease((lift_excess - 2.0) / 4.0),
+        )
+        w_c = (
+            chroma_rec
+            * radial
+            * shadow_gate
+            * ease((c_def - 0.8) / 2.5)
+            * ease((ref_c - 8.0) / 4.0)
+            * not_defect
+        )
+        active_c = w_c > 0.01
+        if active_c.any():
+            ab_shift = np.clip(ref_lit[active_c, 1:] - lit_sm[active_c, 1:], [-8.0, -12.0], [8.0, 12.0])
+            delta_ab = w_c[active_c, None] * ab_shift
+            lab[active_c, 1:] += delta_ab
+            mag = np.hypot(delta_ab[:, 0], delta_ab[:, 1])
+            chroma_pixels = int(np.count_nonzero(mag > 0.1))
+            max_chroma_delta = float(mag.max()) if chroma_pixels else 0.0
+
+    pullback_pixels = 0
+    max_pullback_l = 0.0
+    if pullback > 0.0:
+        over_l = lit_sm[..., 0] - (ref_lit[..., 0] + target_offset_l)
+        was_lifted = ease((lift_excess - 0.5) / 2.5)
+        w_p = pullback * radial * ease((over_l - 0.6) / 2.0) * was_lifted * not_defect
+        active_p = w_p > 0.01
+        if active_p.any():
+            raw_pull = w_p[active_p] * np.clip(over_l[active_p], 0.0, 12.0)
+            max_safe = np.maximum(lab[active_p, 0] - raw[active_p, 0], 0.0)
+            delta_l = np.minimum(raw_pull, max_safe)
+            lab[active_p, 0] -= delta_l
+            pullback_pixels = int(np.count_nonzero(delta_l > 0.1))
+            max_pullback_l = float(delta_l.max()) if pullback_pixels else 0.0
+
+    applied = chroma_pixels > 0 or pullback_pixels > 0
+    return dict(
+        status="applied" if applied else "clear",
+        chroma_pixels=chroma_pixels,
+        max_chroma_delta=round(max_chroma_delta, 3),
+        pullback_pixels=pullback_pixels,
+        max_pullback_L=round(max_pullback_l, 3),
+    )
+
+
+def _measure_lens_halo_metrics(lab, flat, geometry, flash_dist, scale):
+    """Read-only diagnostic metrics for lens-surround brightness & chroma vs open plateau."""
+    if not flat.any() or not geometry:
+        return dict(status="not_applicable")
+    h, w = flat.shape
+    ring_dist = np.full((h, w), np.inf, dtype=float)
+    for _, dist, _, _ in geometry:
+        ring_dist = np.minimum(ring_dist, dist)
+    near = flat & (ring_dist >= 2.0 * scale) & (ring_dist <= 12.0 * scale)
+    bg = flat & (ring_dist >= 28.0 * scale) & (ring_dist <= 56.0 * scale)
+    if flash_dist is not None:
+        bg &= flash_dist > 35.0 * scale
+    n_near, n_bg = int(near.sum()), int(bg.sum())
+    if n_near < 50 or n_bg < 50:
+        return dict(status="insufficient_samples", near_pixels=n_near, bg_pixels=n_bg)
+    bg_L = float(np.median(lab[bg, 0]))
+    bg_C = float(np.median(np.hypot(lab[bg, 1], lab[bg, 2])))
+    dL = lab[near, 0] - bg_L
+    near_C = np.hypot(lab[near, 1], lab[near, 2])
+    return dict(
+        status="measured",
+        bg_L_p50=round(bg_L, 2),
+        bg_C_p50=round(bg_C, 2),
+        near_dL_p50=round(float(np.median(dL)), 2),
+        near_dL_p90=round(float(np.percentile(dL, 90)), 2),
+        near_dC_p50=round(float(np.median(near_C) - bg_C), 2),
+        near_bright3_pct=round(float(np.mean(dL > 3.0) * 100.0), 1),
+        near_pixels=n_near,
+        bg_pixels=n_bg,
     )
 
 
@@ -528,14 +691,17 @@ def apply(source, source_lab, output_lab, allowed, plan, plateau=None, *, exteri
     report["lower_seam_pixels"] = int(
         np.count_nonzero((abs(previous - lab[..., 0]) > 0.1) & (seam > 0.01))
     )
+    from .runtime_config import get_active_config
+    lcfg = get_active_config()['lighting']
+    ext_strength = float(lcfg['lens_exterior_strength'])
     exterior = []
     for centre, d, angle, trust in geometry:
-        exterior.append(_align_exterior(lab, flat, centre, d, angle, trust))
+        exterior.append(_align_exterior(lab, flat, centre, d, angle, trust, strength=ext_strength))
     report["lens_exterior_pixels"] = exterior
     if exterior_only:
         # A continuation has authority only for the verified exterior shadow.
         # Reuse the same field and source/target rim tests as the ordinary path.
-        report["lens_cast_shadow"] = _cast_shadows(raw, lab, flat, geometry, lenses, lit_edges)
+        report["lens_cast_shadow"] = _cast_shadows(raw, lab, flat, geometry, lenses, lit_edges, strength=ext_strength)
         weight = np.zeros(shape)
         for centre, distance, _, trust in geometry:
             # The measured falling edge can be on the INNER side of the dark
@@ -553,8 +719,7 @@ def apply(source, source_lab, output_lab, allowed, plan, plateau=None, *, exteri
             lab, flat, flash, distance, angle, np.ones(shape)
         )
     # Separate medium-scale dark mottling from fine grain on warm, saturated metal.
-    from .runtime_config import get_active_config
-    warm_mottle_enabled = bool(get_active_config()['lighting']['warm_metal_mottle_filter_enabled'])
+    warm_mottle_enabled = bool(lcfg['warm_metal_mottle_filter_enabled'])
     report["warm_metal_pixels"] = 0
     if warm_mottle_enabled and flat.sum() > 500:
         colour = np.median(raw[flat], axis=0)
@@ -614,8 +779,7 @@ def apply(source, source_lab, output_lab, allowed, plan, plateau=None, *, exteri
     lab[..., 0][changed] = np.clip(
         lab[..., 0][changed], raw[..., 0][changed] - 34, raw[..., 0][changed] + 34
     )
-    report["lens_cast_shadow"] = _cast_shadows(raw, lab, flat, geometry, lenses, lit_edges)
-    lcfg = get_active_config()['lighting']
+    report["lens_cast_shadow"] = _cast_shadows(raw, lab, flat, geometry, lenses, lit_edges, strength=ext_strength)
     if plan["layout"] == "triple":
         if lcfg['plateau_shadow_align_enabled']:
             report["plateau_shadow_align"] = _align_plateau_shadows(raw, lab, flat, geometry, flash_dist, scale)
@@ -627,6 +791,9 @@ def apply(source, source_lab, output_lab, allowed, plan, plateau=None, *, exteri
         report['rim_continuity'] = [review_rim_continuity(raw, lab, metal, lens, flat) for lens in lenses]
     else:
         report['rim_continuity'] = [dict(status='disabled_by_config') for _ in lenses]
+    if plan["layout"] == "triple":
+        report['lens_halo_harmonize'] = _harmonize_lens_halo(raw, lab, flat, geometry, flash_dist, scale)
+        report['lens_halo_metrics'] = _measure_lens_halo_metrics(lab, flat, geometry, flash_dist, scale)
     report['spot_review'] = spot_checks
     changed = np.max(abs(lab - output_lab[:bottom]), axis=-1) > 1e-6
     return lab, changed, report

@@ -92,11 +92,18 @@ def default_config() -> dict[str, Any]:
             'clipped_highlight_chroma_enabled': True,
             'clipped_highlight_chroma_min_C': 24.0,
             'rear_shadow_correction_enabled': True,
+            'rear_shadow_strength': 1.0,
+            'rear_shadow_max_lift_L': 35.0,
+            'rear_shadow_joint_strength': 1.0,
             'camera_metal_enabled': True,
             'camera_ring_inner_spike_guard_enabled': True,
             'camera_ring_inner_spike_max_jump_px': 1.5,
+            'lens_exterior_strength': 1.0,
             'plateau_shadow_align_enabled': True,
             'plateau_shadow_max_lift_L': 22.0,
+            'lens_shadow_target_offset_L': 0.0,
+            'lens_halo_chroma_recovery': 0.0,
+            'lens_halo_overshoot_pullback': 0.0,
             'lens_rim_continuity_enabled': True,
             'flash_lip_enabled': True,
             'rear_rim_spots_enabled': True,
@@ -282,6 +289,20 @@ def _validate_lighting_section(sec: Any, lt: dict[str, Any], prefix: str = 'ligh
         lt['clipped_highlight_chroma_min_C'] = _require_float(prefix, 'clipped_highlight_chroma_min_C', sec['clipped_highlight_chroma_min_C'], 15.0, 45.0)
     if 'plateau_shadow_max_lift_L' in sec:
         lt['plateau_shadow_max_lift_L'] = _require_float(prefix, 'plateau_shadow_max_lift_L', sec['plateau_shadow_max_lift_L'], 0.0, 34.0)
+    if 'rear_shadow_strength' in sec:
+        lt['rear_shadow_strength'] = _require_float(prefix, 'rear_shadow_strength', sec['rear_shadow_strength'], 0.0, 1.0)
+    if 'rear_shadow_max_lift_L' in sec:
+        lt['rear_shadow_max_lift_L'] = _require_float(prefix, 'rear_shadow_max_lift_L', sec['rear_shadow_max_lift_L'], 0.0, 35.0)
+    if 'rear_shadow_joint_strength' in sec:
+        lt['rear_shadow_joint_strength'] = _require_float(prefix, 'rear_shadow_joint_strength', sec['rear_shadow_joint_strength'], 0.0, 1.0)
+    if 'lens_exterior_strength' in sec:
+        lt['lens_exterior_strength'] = _require_float(prefix, 'lens_exterior_strength', sec['lens_exterior_strength'], 0.0, 1.0)
+    if 'lens_shadow_target_offset_L' in sec:
+        lt['lens_shadow_target_offset_L'] = _require_float(prefix, 'lens_shadow_target_offset_L', sec['lens_shadow_target_offset_L'], -3.0, 1.5)
+    if 'lens_halo_chroma_recovery' in sec:
+        lt['lens_halo_chroma_recovery'] = _require_float(prefix, 'lens_halo_chroma_recovery', sec['lens_halo_chroma_recovery'], 0.0, 1.0)
+    if 'lens_halo_overshoot_pullback' in sec:
+        lt['lens_halo_overshoot_pullback'] = _require_float(prefix, 'lens_halo_overshoot_pullback', sec['lens_halo_overshoot_pullback'], 0.0, 1.0)
     if 'gamut_seed_quantile' in sec:
         lt['gamut_seed_quantile'] = _require_float(prefix, 'gamut_seed_quantile', sec['gamut_seed_quantile'], 1.0, 40.0)
     if 'gamut_seed_window' in sec:
@@ -685,11 +706,18 @@ def build_json_schema() -> dict[str, Any]:
             'clipped_highlight_chroma_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable ALG-01 v2 chroma recovery on darkened R-clipped chromatic highlights.'},
             'clipped_highlight_chroma_min_C': {'type': 'number', 'minimum': 15.0, 'maximum': 45.0, 'default': 24.0, 'description': 'Minimum unclipped body chroma required to activate ALG-01 v2 recovery.'},
             'rear_shadow_correction_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable V2 rear camera-plateau shadow correction pass.'},
+            'rear_shadow_strength': {'type': 'number', 'minimum': 0.0, 'maximum': 1.0, 'default': 1.0, 'description': 'Global scale factor (0..1) on rear_shadow main lens cast-shadow lift field.'},
+            'rear_shadow_max_lift_L': {'type': 'number', 'minimum': 0.0, 'maximum': 35.0, 'default': 35.0, 'description': 'Maximum lightness lift ceiling (L*) applied by rear_shadow lens shadow correction.'},
+            'rear_shadow_joint_strength': {'type': 'number', 'minimum': 0.0, 'maximum': 1.0, 'default': 1.0, 'description': 'Scale factor (0..1) on rear_shadow narrow-joint p75 extra lift immediately outside each lens rim.'},
             'camera_metal_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable V2 triple-camera metal surround and lens ring harmonization.'},
             'camera_ring_inner_spike_guard_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable 65-deg smooth inner-rim contour snap guard preventing shadowed ring grooves from carving dark bites into lens rims.'},
             'camera_ring_inner_spike_max_jump_px': {'type': 'number', 'minimum': 0.5, 'maximum': 6.0, 'default': 1.5, 'description': 'Outward inner-edge jump threshold (px) above the 65-deg smooth lens inner contour before re-picking the supported glass-to-metal gradient.'},
+            'lens_exterior_strength': {'type': 'number', 'minimum': 0.0, 'maximum': 1.0, 'default': 1.0, 'description': 'Scale factor (0..1) on camera_metal._align_exterior and lens_exterior.lift cast-shadow lift passes.'},
             'plateau_shadow_align_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable global reference-plane cast shadow alignment on triple-camera plateaus.'},
             'plateau_shadow_max_lift_L': {'type': 'number', 'minimum': 0.0, 'maximum': 34.0, 'default': 22.0, 'description': 'Maximum lightness lift (L*) applied by triple-camera plateau shadow alignment.'},
+            'lens_shadow_target_offset_L': {'type': 'number', 'minimum': -3.0, 'maximum': 1.5, 'default': 0.0, 'description': 'Target reference-plane lightness offset (L*) for rear_shadow and plateau_shadow_align (negative values keep lens surrounds slightly gentler than plateau to prevent pale halos).'},
+            'lens_halo_chroma_recovery': {'type': 'number', 'minimum': 0.0, 'maximum': 1.0, 'default': 0.0, 'description': 'Post-lift low-frequency chroma (a*/b*) recovery weight (0..1) on chromatic lens surrounds lifted out of deep shadows (0 disables; preserves high-frequency scratches and neutral silver).'},
+            'lens_halo_overshoot_pullback': {'type': 'number', 'minimum': 0.0, 'maximum': 1.0, 'default': 0.0, 'description': 'Post-lift smooth overshoot pullback weight (0..1) when lifted lens surrounds exceed the surrounding stable plateau lightness (0 disables; protects real bright scuffs).'},
             'lens_rim_continuity_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable lens bezel outer-groove continuity review pass.'},
             'flash_lip_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable V2 flash bezel lip brightness recovery on triple-camera backs.'},
             'rear_rim_spots_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable rear aluminum rim spot equalization.'},

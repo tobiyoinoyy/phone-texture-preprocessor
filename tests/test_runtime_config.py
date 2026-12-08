@@ -697,5 +697,63 @@ def test_camera_ring_spike_guard_and_side_mottle_config_knobs_validation_and_sch
         assert k in disk_schema['properties']['color_overrides']['properties']['warm_saturated']['properties']['lighting']['properties']
 
 
+def test_lens_halo_config_knobs_validation_color_overrides_and_schema():
+    for bad_lighting in (
+        {'rear_shadow_strength': -0.1},
+        {'rear_shadow_strength': 1.2},
+        {'rear_shadow_max_lift_L': -1.0},
+        {'rear_shadow_max_lift_L': 40.0},
+        {'rear_shadow_joint_strength': 1.5},
+        {'lens_exterior_strength': -0.2},
+        {'lens_shadow_target_offset_L': -4.0},
+        {'lens_shadow_target_offset_L': 2.5},
+        {'lens_halo_chroma_recovery': 1.1},
+        {'lens_halo_overshoot_pullback': -0.05},
+        {'lens_halo_chroma_recovery': True},
+    ):
+        with pytest.raises(ValueError):
+            rc.validate_config({'lighting': bad_lighting})
+
+    overrides = {
+        'rear_shadow_strength': 0.75,
+        'rear_shadow_max_lift_L': 22.0,
+        'rear_shadow_joint_strength': 0.55,
+        'lens_exterior_strength': 0.80,
+        'lens_shadow_target_offset_L': -0.9,
+        'lens_halo_chroma_recovery': 0.70,
+        'lens_halo_overshoot_pullback': 0.60,
+    }
+    cfg = rc.validate_config({
+        'lighting': overrides,
+        'color_overrides': {
+            'dark_anodized': {
+                'lighting': {
+                    'lens_halo_chroma_recovery': 0.85,
+                    'lens_halo_overshoot_pullback': 0.75,
+                    'rear_shadow_joint_strength': 0.5,
+                },
+            },
+        },
+    })
+    assert rc.diff_from_defaults(cfg)['lighting'] == overrides
+    eff_dark, applied_dark = rc.resolve_for_color_family(cfg, 'dark_anodized')
+    assert applied_dark['lighting']['lens_halo_chroma_recovery'] == 0.85
+    assert eff_dark['lighting']['lens_halo_chroma_recovery'] == 0.85
+    assert eff_dark['lighting']['lens_halo_overshoot_pullback'] == 0.75
+    assert eff_dark['lighting']['rear_shadow_joint_strength'] == 0.5
+    eff_silver, applied_silver = rc.resolve_for_color_family(cfg, 'high_key_silver')
+    assert applied_silver == {}
+    assert eff_silver['lighting']['lens_halo_chroma_recovery'] == 0.70
+
+    disk_schema = json.loads(rc.SCHEMA_FILE.read_text(encoding='utf-8'))
+    assert disk_schema == rc.build_json_schema()
+    lprops = disk_schema['properties']['lighting']['properties']
+    dprops = disk_schema['properties']['color_overrides']['properties']['dark_anodized']['properties']['lighting']['properties']
+    for k in overrides:
+        assert k in lprops
+        assert k in dprops
+
+
+
 
 

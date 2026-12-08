@@ -6,7 +6,10 @@ from scipy import ndimage as ndi
 from .rear_shadow import _smoothstep as ease
 
 
-def lift(raw, lab, flat, lens, lit_outer, lit_supported, quiet=None):
+def lift(raw, lab, flat, lens, lit_outer, lit_supported, quiet=None, *, strength=1.0):
+    gain_scale = float(strength)
+    if gain_scale <= 0.0:
+        return dict(status="disabled_by_config", pixels=0)
     angles = np.arange(360)
     cx, cy, radius = lens["centre"]
     scale = radius / 96
@@ -120,6 +123,8 @@ def lift(raw, lab, flat, lens, lit_outer, lit_supported, quiet=None):
     # Preserve the physical dark joint, then taper seamlessly into normal metal.
     radial = ease((offsets - 1.6) / 2.6) * ease((24 - offsets) / 9)
     shift *= radial[None, :, None]
+    if gain_scale != 1.0:
+        shift *= gain_scale
     y, x = np.ogrid[: len(flat), : flat.shape[1]]
     phase = np.rad2deg(np.arctan2(y - cy, x - cx)) % 360
     dr = (np.hypot(x - cx, y - cy) - np.interp(phase, angles, edge, period=360)) / scale

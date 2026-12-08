@@ -422,6 +422,12 @@ def _match_shadow_color(base_lab, source_lab, coords, reference_band, reference,
 
 
 def _lens_field(base_L, source_L, material, reference_material, method, lens, yy, xx):
+    from .runtime_config import get_active_config
+    lcfg = get_active_config()['lighting']
+    main_strength = float(lcfg['rear_shadow_strength'])
+    max_lift_L = float(lcfg['rear_shadow_max_lift_L'])
+    joint_strength = float(lcfg['rear_shadow_joint_strength'])
+    target_offset_L = float(lcfg['lens_shadow_target_offset_L'])
     h,w = material.shape
     cx,cy,aa,bb,angle=lens['ellipse']
     radius=(aa+bb)/4
@@ -439,6 +445,8 @@ def _lens_field(base_L, source_L, material, reference_material, method, lens, yy
     band=(offset>=.30)&(offset<.52)
     reference&=band
     target,reference_supported,reference_proof=_reference_plane(values,reference,X,Y,lens['ellipse'],(h,w))
+    if target_offset_L != 0.0:
+        target = target + target_offset_L
     # Use only interpolation inside independently measured surroundings.
     # Feather the additional field inside that support, not source RGB.
     periodic=np.pad(reference_supported,((8,8),(0,0)),mode='wrap')
@@ -455,7 +463,9 @@ def _lens_field(base_L, source_L, material, reference_material, method, lens, yy
         raise InsufficientRearShadowEvidence('Rear shadow: source shadow has unrecoverable black pixels')
     if np.percentile(deficit[active],99.5)>35:
         raise InsufficientRearShadowEvidence('Rear shadow: required lightness recovery exceeds limit')
-    delta=np.minimum(deficit,35)*weight*valid
+    delta=np.minimum(deficit,max_lift_L)*weight*valid
+    if main_strength != 1.0:
+        delta = delta * main_strength
     joint_proof=None
     if 'hardware_radii' in lens:
         hardware=np.asarray(lens['hardware_radii'])[:,None]
@@ -501,6 +511,10 @@ def _lens_field(base_L, source_L, material, reference_material, method, lens, yy
         near_black_joint=int(np.count_nonzero(joint_active&(original<.5)))
         if joint_field.max()>35:
             raise InsufficientRearShadowEvidence('Rear shadow: narrow joint lightness recovery exceeds limit')
+        if max_lift_L < 35.0:
+            joint_field = np.minimum(joint_field, max_lift_L)
+        if joint_strength != 1.0:
+            joint_field = joint_field * joint_strength
         delta=np.maximum(delta,joint_field)
         joint_proof=dict(method='source_aligned_joint_upper_quartile',
             minimum_reference_angles=int(reference_counts[reference_available].min()),
