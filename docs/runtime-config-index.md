@@ -3,7 +3,7 @@
 > 对应版本：**六面工坊 0.2.11 / 引擎 1.6.11**
 > 规范来源：[phone_texture/runtime_config.py](../phone_texture/runtime_config.py) · 机器校验文件：[phone_texture/config_schema.json](../phone_texture/config_schema.json)
 >
-> `config_schema.json` 是面向表单校验与 IDE 自动补全的 JSON Schema Draft 2020-12 文件（含 `color_overrides` 展开定义）；本文档是面向研发与运维的**人类可读全量索引**，涵盖全部 **8 个配置段、138 项严格校验参数 + 4 色系分层覆写**。
+> `config_schema.json` 是面向表单校验与 IDE 自动补全的 JSON Schema Draft 2020-12 文件（含 `color_overrides` 展开定义）；本文档是面向研发与运维的**人类可读全量索引**，涵盖全部 **8 个配置段、140 项严格校验参数 + 4 色系分层覆写**。
 
 ---
 
@@ -15,7 +15,7 @@
 # 导出完整 JSON Schema（供前端表单/后端校验器自动拉取）
 phone-texture config-schema
 
-# 导出全部 138 项参数的默认配置 JSON
+# 导出全部 140 项参数的默认配置 JSON
 phone-texture config-schema --defaults
 
 # 启动前离线校验配置文件（未知键/类型错误/越界均返回退出码 2）
@@ -36,7 +36,7 @@ phone-texture qa ./output_skus --model iphone17promax --config ./backend-config.
 | [`pipeline`](#一pipeline流程门禁降级与并发13-项) | 13 | 槽位核验、失败降级、调光挡位、保护策略、Post-QA 开关与并发 | 否 |
 | [`geometry`](#二geometry抠图透视支架镜头对齐与去泛白18-项) | 18 | BiRefNet 分辨率、透视纠偏、支架/贴纸边界、镜头偏移上限、底背贴纸接缝对齐、底面弹性、边缘去泛白 | 否 |
 | [`lighting`](#三lighting光照提亮银橙专项暗晕防护与四边暗斑40-项) | 40 | 全局/按面调光系数、死区、高调银色、橙机色保、镜头内圈防黑点与周圈防发白调优、侧框粗糙纹理抑制、露白暗晕防护、四边暗斑 | **是** |
-| [`structure`](#四structure侧框结构对齐1-项) | 1 | 侧框中段按键/卡槽刚性平移开关 | 否 |
+| [`structure`](#四structure侧框结构对齐3-项) | 3 | 侧框中段按键/卡槽刚性平移开关，以及天线位置/宽度校验像素容差 | 否 |
 | [`seams`](#五seams四角-uv-接缝校色与端帽精细化10-项) | 10 | 四角 UV 接缝容差、带宽/平滑核、局部接缝兜底、端帽色偏与反光压制 | **是** |
 | [`iphone17`](#六iphone17标准版玻璃背板专属调优3-项) | 3 | 标准版双摄配准容差、中段锚点分位与端帽去暗影力度 | **是** |
 | [`color_overrides`](#七color_overrides4-色系自动分桶与分层覆写) | 4 桶 | 按源图机身色系自动覆写 `lighting` / `seams` / `iphone17` 子集 | — |
@@ -136,11 +136,13 @@ phone-texture qa ./output_skus --model iphone17promax --config ./backend-config.
 
 ---
 
-## 四、`structure`（侧框结构对齐，1 项）
+## 四、`structure`（侧框结构对齐，3 项）
 
 | 参数名 | 类型 | 默认值 | 允许范围 | 作用说明 |
 | :--- | :--- | :---: | :--- | :--- |
 | `rigid_middle_shift_enabled` | `bool` | `true` | `bool` | 当左右侧框上下天线存在同向纵向位移时，中段按键/卡槽做整像素刚性平移（OPT-06） |
+| `antenna_position_tolerance_px` | `number` | `2.5` | `1.0 ~ 5.0` | 结构对齐验收时，侧框天线左端/中段/右端及背面参考点的单边位置误差容差（px） |
+| `antenna_width_tolerance_px` | `number` | `3.5` | `1.5 ~ 6.0` | 结构对齐验收时，侧框天线上下双边宽度差（弧面反光易引入双边同向/反向微展宽）容差（px）；设为 `2.5` 可切回历史最严模式 |
 
 ---
 

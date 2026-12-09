@@ -20,6 +20,29 @@ def gray_signal(a,x_range):
     return np.median(a[:,x_range[0]:x_range[1],:3].astype(float).mean(axis=2),axis=1)
 
 
+def _traced_width_ok(gate_lines, h, expected_width, other_width=None):
+    """Verify full-width traced antenna strip stays within physical width bounds."""
+    if gate_lines is None or getattr(gate_lines, 'ndim', 0) != 2 or gate_lines.shape[0] < 2:
+        return True
+    traced_w = float(np.median(gate_lines[1] - gate_lines[0]))
+    if traced_w <= 0:
+        return True
+    if not 3.0 <= traced_w <= max(6.0, .025 * h):
+        return False
+    if expected_width is not None and not .65 * expected_width <= traced_w <= 1.45 * expected_width:
+        return False
+    if other_width is not None and other_width > 0 and max(traced_w, other_width) > 1.45 * min(traced_w, other_width):
+        return False
+    return True
+
+
+def _traced_median_width(gate_lines):
+    if gate_lines is None or getattr(gate_lines, 'ndim', 0) != 2 or gate_lines.shape[0] < 2:
+        return None
+    w = float(np.median(gate_lines[1] - gate_lines[0]))
+    return w if w > 0 else None
+
+
 def antenna_rows(image,x_range,expected_width=None,require_full_span=False):
     a=np.array(image.convert('RGBA'))
     h,w=a.shape[:2]
@@ -63,24 +86,53 @@ def antenna_rows(image,x_range,expected_width=None,require_full_span=False):
         # central 1-D signal. Every chosen side candidate must independently
         # satisfy the existing full-width material-pair/endpoint gates.
         from .antenna_material import trace_boundaries
+        traced_widths=[None,None]
         for band,pairs in enumerate(ranked):
             rejected=[]
             first_error=None
             weak=None
+            opp_fallback=None
+            other_w=traced_widths[0] if band==1 else None
+            # Band 1 has band 0's full-span-verified polarity; band 0 only uses
+            # cross-band polarity when both ends' #1 central peaks already agree.
+            if band==1:
+                ref_sign=signs[0]
+            else:
+                dom_sign=int(np.sign(g[pairs[0][1]]))
+                ref_sign=signs[2] if dom_sign==signs[2] else None
+            chosen_weak=False
+            chosen_lines=None
             for idx,(score,lo,hi) in enumerate(pairs):
                 candidate=result.copy()
                 candidate[2*band:2*band+2]=[lo,hi]
-                try:_,gate_proof=trace_boundaries(image,candidate,bands=(band,),recover_center=False)
+                try:gate_lines,gate_proof=trace_boundaries(image,candidate,bands=(band,),recover_center=False)
                 except ValueError as exc:
                     if first_error is None:first_error=exc
                     rejected.append(dict(rows=[lo,hi],reason=str(exc)))
                     continue
-                if gate_proof['endpoint_shape_review_required']:
+                if not _traced_width_ok(gate_lines,h,expected_width,other_w):
+                    err=ValueError('Traced antenna width outside physical strip bounds')
+                    if first_error is None:first_error=err
+                    rejected.append(dict(rows=[lo,hi],reason=str(err)))
+                    continue
+                cand_sign=int(np.sign(g[lo]))
+                cand_weak=bool(gate_proof['endpoint_shape_review_required'])
+                eff_ref=ref_sign if ref_sign is not None else (int(np.sign(g[weak[1]])) if weak is not None else None)
+                if eff_ref is not None and cand_sign!=eff_ref:
+                    # Keep opposite-polarity reflections (e.g. bright metal
+                    # between a dark antenna and bevel) from overriding a
+                    # same-polarity antenna strip.
+                    if opp_fallback is None or (opp_fallback[4] and not cand_weak):
+                        opp_fallback=(score,lo,hi,candidate,cand_weak,gate_lines)
+                    rejected.append(dict(rows=[lo,hi],reason='opposite_polarity_deferred'))
+                    continue
+                if cand_weak:
                     # Keep the pre-2026-11-06 choice: a candidate with a
                     # coherent end strip still outranks a weak-end one.
-                    if weak is None:weak=(score,lo,hi,candidate)
+                    if weak is None:weak=(score,lo,hi,candidate,gate_lines)
                     rejected.append(dict(rows=[lo,hi],reason='endpoint_shape_weak_deferred'))
                     continue
+                chosen_lines=gate_lines
                 if idx>0:
                     # Before accepting a lower-ranked candidate (such as a wide
                     # endcap reflection), verify whether the #1 dominant central
@@ -92,11 +144,12 @@ def antenna_rows(image,x_range,expected_width=None,require_full_span=False):
                         d_cand=result.copy()
                         d_cand[2*band:2*band+2]=[d_lo,d_hi]
                         try:
-                            _,d_proof=trace_boundaries(image,d_cand,bands=(band,),recover_center=True)
+                            d_lines,d_proof=trace_boundaries(image,d_cand,bands=(band,),recover_center=True)
                         except ValueError:
-                            d_proof=None
-                        if d_proof is not None and not d_proof['endpoint_shape_review_required']:
-                            score,lo,hi,candidate=d_score,d_lo,d_hi,d_cand
+                            d_lines,d_proof=None,None
+                        if (d_proof is not None and not d_proof['endpoint_shape_review_required']
+                                and _traced_width_ok(d_lines,h,expected_width,other_w)):
+                            score,lo,hi,candidate,chosen_lines=d_score,d_lo,d_hi,d_cand,d_lines
                             recovered_center=True
                 break
             else:
@@ -110,26 +163,31 @@ def antenna_rows(image,x_range,expected_width=None,require_full_span=False):
                     candidate=result.copy()
                     candidate[2*band:2*band+2]=[lo,hi]
                     try:
-                        _,gate_proof=trace_boundaries(image,candidate,bands=(band,),recover_center=True)
+                        gate_lines,gate_proof=trace_boundaries(image,candidate,bands=(band,),recover_center=True)
                     except ValueError:
                         continue
-                    if not gate_proof['endpoint_shape_review_required'] or weak is None:
-                        chosen_recovered=(score,lo,hi,candidate,gate_proof['endpoint_shape_review_required'])
+                    if not _traced_width_ok(gate_lines,h,expected_width,other_w):
+                        continue
+                    cand_weak=bool(gate_proof['endpoint_shape_review_required'])
+                    if not cand_weak or weak is None:
+                        chosen_recovered=(score,lo,hi,candidate,cand_weak,gate_lines)
                         break
                 if chosen_recovered is not None:
-                    score,lo,hi,candidate,is_weak=chosen_recovered
+                    score,lo,hi,candidate,chosen_weak,chosen_lines=chosen_recovered
                     recovered_center=True
-                    if is_weak:
-                        weak=(score,lo,hi,candidate)
                 elif weak is not None:
-                    score,lo,hi,candidate=weak
+                    score,lo,hi,candidate,chosen_lines=weak
+                    chosen_weak=True
+                elif opp_fallback is not None:
+                    score,lo,hi,candidate,chosen_weak,chosen_lines=opp_fallback
                 else:
                     raise first_error
             result=candidate
             signs[2*band:2*band+2]=[int(np.sign(g[lo])),int(np.sign(g[hi]))]
             scores[band]=float(score)
+            traced_widths[band]=_traced_median_width(chosen_lines)
             selection.append(dict(band=band,rows=[lo,hi],rejected_candidates=rejected,
-                endpoint_shape_review_required=weak is not None and weak[3] is candidate))
+                endpoint_shape_review_required=chosen_weak))
     if recovered_center:
         widths=[result[1]-result[0],result[3]-result[2]]
         if max(widths)>1.45*min(widths):

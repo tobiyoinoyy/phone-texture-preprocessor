@@ -134,7 +134,9 @@ def reference(files, ref, side_height, body, coordinate_mode='body_endpoints'):
         target=(np.asarray(ref['antenna_rows'],float)+.5)/Image.open(files[face]).height*side_height-.5
     elif coordinate_mode!='body_endpoints':raise ValueError('Unknown image alignment coordinates')
     measured = detect(measurement_path(files[face],ref.get('measurement_source')), ref['x_range'], ref['search_windows'], ref['signs'])
-    if np.max(np.abs(measured-np.asarray(ref['antenna_rows']))) > TOLERANCE:
+    from .runtime_config import get_active_config
+    pos_tol = float(get_active_config()['structure']['antenna_position_tolerance_px'])
+    if np.max(np.abs(measured-np.asarray(ref['antenna_rows']))) > pos_tol:
         raise ValueError('Front/back landmarks disagree with actual reference pixels')
     return target
 
@@ -228,6 +230,10 @@ def verify(before, after, spec):
                 raise ValueError('Both endpoints and center need pixel checks')
             paired = (_paired_final_measurements(after[sku][side],targets,measurements)
                       if _has_paired_source(cfg) else None)
+            from .runtime_config import get_active_config
+            scfg = get_active_config()['structure']
+            pos_tol = float(scfg['antenna_position_tolerance_px'])
+            width_tol = float(scfg['antenna_width_tolerance_px'])
             checks = {}
             for name, m in measurements.items():
                 x0, x1 = m['x_range']
@@ -238,12 +244,14 @@ def verify(before, after, spec):
                 desired = np.median(targets[:, x0:x1], axis=1)
                 error = np.abs(measured-desired)
                 width = np.abs(np.diff(measured.reshape(2, 2), axis=1)-np.diff(desired.reshape(2, 2), axis=1)).ravel()
-                if max(error) > TOLERANCE or max(width) > TOLERANCE:
+                if max(error) > pos_tol or max(width) > width_tol:
                     raise ValueError(f'Antenna position/width mismatch: {sku}/{side}/{name}')
                 checks[name] = dict(measured_rows=measured.tolist(), target_rows=desired.tolist(), error_px=error.tolist(), width_error_px=width.tolist())
             result[sku][side] = dict(input_sha256=digest(files[side]), output_sha256=digest(after[sku][side]),
                                      checks=checks, button_pixels_unchanged=True,
                                      button_rigid_shift_px=mid_shift,
+                                     antenna_position_tolerance_px=pos_tol,
+                                     antenna_width_tolerance_px=width_tol,
                                      pixel_measurement_method=('final_paired_source_edges' if paired is not None
                                                                else 'window_median_signed_gradient'),
                                      alignment_basis=cfg.get('basis', 'back_image'),

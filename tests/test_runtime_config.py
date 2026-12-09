@@ -697,6 +697,35 @@ def test_camera_ring_spike_guard_and_side_mottle_config_knobs_validation_and_sch
         assert k in disk_schema['properties']['color_overrides']['properties']['warm_saturated']['properties']['lighting']['properties']
 
 
+def test_structure_antenna_tolerance_config_knobs_validation_and_schema():
+    for bad in (
+        {'antenna_position_tolerance_px': 0.5},
+        {'antenna_position_tolerance_px': 8.0},
+        {'antenna_width_tolerance_px': 1.0},
+        {'antenna_width_tolerance_px': 9.0},
+        {'antenna_width_tolerance_px': True},
+    ):
+        with pytest.raises(ValueError):
+            rc.validate_config({'structure': bad})
+
+    cfg = rc.validate_config({'structure': {
+        'antenna_position_tolerance_px': 3.0,
+        'antenna_width_tolerance_px': 4.2,
+    }})
+    assert rc.diff_from_defaults(cfg) == {
+        'structure': {
+            'antenna_position_tolerance_px': 3.0,
+            'antenna_width_tolerance_px': 4.2,
+        },
+    }
+    schema_path = Path(rc.__file__).with_name('config_schema.json')
+    disk_schema = json.loads(schema_path.read_text(encoding='utf-8'))
+    assert disk_schema == rc.build_json_schema()
+    sprops = disk_schema['properties']['structure']['properties']
+    assert sprops['antenna_position_tolerance_px']['default'] == 2.5
+    assert sprops['antenna_width_tolerance_px']['default'] == 3.5
+
+
 def test_lens_halo_config_knobs_validation_color_overrides_and_schema():
     for bad_lighting in (
         {'rear_shadow_strength': -0.1},

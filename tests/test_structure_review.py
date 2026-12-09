@@ -138,3 +138,19 @@ def test_front_back_targets_keep_both_ends_independent(tmp_path):
     s.write(path,spec);process=tmp_path/'structure';s.prepare(root,path,process)
     checks=s.read(process/'report.json')['checks']['A']['left']['checks']
     assert checks['left_end']['target_rows'][0]>checks['right_end']['target_rows'][0]+2
+
+
+def test_structure_antenna_tolerances_live_control_verify(tmp_path):
+    from phone_texture import runtime_config as rc
+    root,files,spec,path=fixture(tmp_path)
+    # Introduce a ~3.0 px band-width error (+1.5 px top, -1.5 px bottom -> each edge 1.5 <= 2.5, width = 3.0)
+    spec['A']['left']['source_lines'][1]-=1.5
+    spec['A']['left']['source_lines'][2]+=1.5
+    s.write(path,spec)
+    # Default width tolerance (3.5 px) accepts while keeping position tolerance strict (2.5 px).
+    rep = s.prepare(root, path, tmp_path / 'structure_default')
+    assert rep['checks']['A']['left']['antenna_width_tolerance_px'] == 3.5
+    # Tightening antenna_width_tolerance_px to 2.5 via runtime_config rejects the 3.0 px width error.
+    with rc.use_config({'structure': {'antenna_width_tolerance_px': 2.5}}):
+        with pytest.raises(ValueError, match='position/width mismatch'):
+            s.prepare(root, path, tmp_path / 'structure_strict')

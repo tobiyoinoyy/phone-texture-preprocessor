@@ -124,6 +124,8 @@ def default_config() -> dict[str, Any]:
         },
         'structure': {
             'rigid_middle_shift_enabled': True,
+            'antenna_position_tolerance_px': 2.5,
+            'antenna_width_tolerance_px': 3.5,
         },
         'seams': {
             'frame_end_color_enabled': True,
@@ -496,6 +498,10 @@ def validate_config(raw: dict[str, Any] | None) -> dict[str, Any]:
         st = base['structure']
         if 'rigid_middle_shift_enabled' in sec:
             st['rigid_middle_shift_enabled'] = _require_bool('structure', 'rigid_middle_shift_enabled', sec['rigid_middle_shift_enabled'])
+        if 'antenna_position_tolerance_px' in sec:
+            st['antenna_position_tolerance_px'] = _require_float('structure', 'antenna_position_tolerance_px', sec['antenna_position_tolerance_px'], 1.0, 5.0)
+        if 'antenna_width_tolerance_px' in sec:
+            st['antenna_width_tolerance_px'] = _require_float('structure', 'antenna_width_tolerance_px', sec['antenna_width_tolerance_px'], 1.5, 6.0)
 
     # 4. seams
     if 'seams' in raw:
@@ -849,6 +855,8 @@ def build_json_schema() -> dict[str, Any]:
                 'additionalProperties': False,
                 'properties': {
                     'rigid_middle_shift_enabled': {'type': 'boolean', 'default': True, 'description': 'Enable OPT-06 rigid integer shift of middle button/SIM span when both side antennas share a common longitudinal shift.'},
+                    'antenna_position_tolerance_px': {'type': 'number', 'minimum': 1.0, 'maximum': 5.0, 'default': 2.5, 'description': 'Maximum single-edge antenna position error (px) tolerated by structure verification at left_end, center, right_end, and back reference landmarks.'},
+                    'antenna_width_tolerance_px': {'type': 'number', 'minimum': 1.5, 'maximum': 6.0, 'default': 3.5, 'description': 'Maximum antenna band width residual (px, difference of top/bottom edges) tolerated by structure verification at endpoints and center.'},
                 },
             },
             'seams': seams_schema,
